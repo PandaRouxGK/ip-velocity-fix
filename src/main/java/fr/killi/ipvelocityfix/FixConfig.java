@@ -36,6 +36,8 @@ public final class FixConfig {
     public static final ModConfigSpec.BooleanValue MOB_TARGET_THROUGH_PORTAL;
     /** Allow the player to attack / interact with entities seen through a portal. */
     public static final ModConfigSpec.BooleanValue ENTITY_ATTACK_THROUGH_PORTAL;
+    /** Draw the projection of an entity standing in another dimension without Immersive Portals' clip plane. */
+    public static final ModConfigSpec.BooleanValue REMOTE_PROJECTION_CLIP_FIX;
     /** Verbose per-crossing logs (also enabled by -Dipvelocityfix.debug=true). */
     public static final ModConfigSpec.BooleanValue DEBUG_LOGGING;
 
@@ -80,6 +82,9 @@ public final class FixConfig {
         ENTITY_ATTACK_THROUGH_PORTAL = BUILDER
                 .comment("Allow the player to attack and interact with entities seen through a portal: the client picks entities in the world behind the portal, and the server resolves the interact packet in that world when the portal brings the player within reach.")
                 .define("entityAttack", true);
+        REMOTE_PROJECTION_CLIP_FIX = BUILDER
+                .comment("Draw the projection of a straddling entity that stands in another dimension without Immersive Portals' front clipping. Veil does not apply that clip plane the way IP expects, so the projection is clipped away entirely and a mob straddling a portal in a dimension other than yours only shows the half drawn inside the portal view. Disable to leave IP's clipping untouched.")
+                .define("remoteProjectionClip", true);
         BUILDER.pop();
 
         BUILDER.push("debug");
