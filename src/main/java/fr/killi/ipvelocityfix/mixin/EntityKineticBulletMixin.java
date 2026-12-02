@@ -80,6 +80,16 @@ public abstract class EntityKineticBulletMixin {
     @Shadow
     private Vec3 startPos;
 
+    /**
+     * Ticks left during which this bullet must not be teleported again.
+     * A bullet lands exactly on the destination portal's plane, and a segment
+     * starting on a plane counts as crossing it, so without this guard the
+     * bullet would bounce straight back through the portal it just exited
+     * (IP itself uses the same idea via {@code isJustTeleported}).
+     */
+    @Unique
+    private int ipvelocityfix$portalCooldown;
+
     @WrapOperation(method = "onBulletTick", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/block/BlockRayTrace;rayTraceBlocks(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"))
     private static BlockHitResult ipvelocityfix$ignoreBlockBehindPortal(Level level, ClipContext context, Operation<BlockHitResult> original) {
         BlockHitResult hit = original.call(level, context);
@@ -107,6 +117,12 @@ public abstract class EntityKineticBulletMixin {
             return;
         }
 
+        if (this.ipvelocityfix$portalCooldown > 0) {
+            this.ipvelocityfix$portalCooldown--;
+            original.call(bullet, x, y, z);
+            return;
+        }
+
         Vec3 from = bullet.position();
         Vec3 to = new Vec3(x, y, z);
         if (from.distanceToSqr(to) < 1.0e-8) {
@@ -129,6 +145,14 @@ public abstract class EntityKineticBulletMixin {
         Vec3 destination = portal.transformPoint(crossing);
         Vec3 newVelocity = portal.transformLocalVec(bullet.getDeltaMovement());
 
+        // transformPoint lands the bullet exactly on the destination plane.
+        // Nudge it past the plane along the through-direction so the next
+        // tick's segment starts off the plane instead of retriggering us.
+        Vec3 sourceNormal = portal.getNormal();
+        double normalSpeed = bullet.getDeltaMovement().dot(sourceNormal);
+        Vec3 through = normalSpeed == 0.0 ? newVelocity : sourceNormal.scale(Math.signum(normalSpeed));
+        destination = destination.add(portal.transformLocalVec(through).scale(0.5));
+
         // Keep the damage-falloff accounting honest: getDamage() measures the
         // distance from startPos, so shift startPos back along the new heading
         // by the distance already flown before the portal.
@@ -146,6 +170,7 @@ public abstract class EntityKineticBulletMixin {
                         destination, crossing, bullet.getDeltaMovement(), newVelocity);
             }
             this.startPos = newStartPos;
+            this.ipvelocityfix$portalCooldown = 2;
             bullet.setDeltaMovement(newVelocity);
             original.call(bullet, destination.x, destination.y, destination.z);
         } else {
@@ -183,6 +208,7 @@ public abstract class EntityKineticBulletMixin {
         fresh.readSpawnData(buffer);
         ipvelocityfix$copyTaczFields(bullet, fresh);
         ipvelocityfix$setStartPos(fresh, newStartPos);
+        ipvelocityfix$setPortalCooldown(fresh, 2);
         fresh.setDeltaMovement(newVelocity);
         fresh.setOwner(bullet.getOwner());
         fresh.setPos(destination.x, destination.y, destination.z);
@@ -212,6 +238,17 @@ public abstract class EntityKineticBulletMixin {
             } catch (ReflectiveOperationException e) {
                 IPVELOCITYFIX_LOGGER.warn("[ip_velocity_fix] [tacz] could not copy field {} to recreated bullet", field.getName(), e);
             }
+        }
+    }
+
+    @Unique
+    private static void ipvelocityfix$setPortalCooldown(EntityKineticBullet bullet, int cooldown) {
+        try {
+            Field field = EntityKineticBullet.class.getDeclaredField("ipvelocityfix$portalCooldown");
+            field.setAccessible(true);
+            field.setInt(bullet, cooldown);
+        } catch (ReflectiveOperationException e) {
+            IPVELOCITYFIX_LOGGER.warn("[ip_velocity_fix] [tacz] could not set portal cooldown on recreated bullet", e);
         }
     }
 
