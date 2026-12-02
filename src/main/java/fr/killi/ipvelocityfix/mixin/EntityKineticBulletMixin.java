@@ -1,10 +1,13 @@
 package fr.killi.ipvelocityfix.mixin;
 
+import java.lang.reflect.Field;
+import java.lang.reflect.Modifier;
 import java.util.List;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Shadow;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 
@@ -59,13 +62,23 @@ import qouteall.imm_ptl.core.portal.Portal;
  * </ol>
  *
  * <p>Same-dimension portals move the bullet in place (all TACZ data kept).
- * Cross-dimension portals need a new entity: the bullet is rebuilt from
- * TACZ's own spawn data so its damage, pierce, speed and life survive.
+ * Cross-dimension portals need a new entity. TACZ's own spawn data does
+ * <em>not</em> carry everything: {@code startPos} (used by
+ * {@code getDamage} for the falloff distance) is only set by the "shoot"
+ * constructor, and {@code damageAmount} is likewise missing, so a bullet
+ * rebuilt from spawn data alone crashes with a {@code NullPointerException}
+ * the first time it hits an entity. Every declared TACZ field is therefore
+ * copied from the old bullet onto the fresh one, and {@code startPos} is
+ * reset so the damage falloff still measures the distance actually flown
+ * before the portal.
  */
 @Mixin(EntityKineticBullet.class)
 public abstract class EntityKineticBulletMixin {
     @Unique
     private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
+
+    @Shadow
+    private Vec3 startPos;
 
     @WrapOperation(method = "onBulletTick", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/block/BlockRayTrace;rayTraceBlocks(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"))
     private static BlockHitResult ipvelocityfix$ignoreBlockBehindPortal(Level level, ClipContext context, Operation<BlockHitResult> original) {
@@ -116,12 +129,23 @@ public abstract class EntityKineticBulletMixin {
         Vec3 destination = portal.transformPoint(crossing);
         Vec3 newVelocity = portal.transformLocalVec(bullet.getDeltaMovement());
 
+        // Keep the damage-falloff accounting honest: getDamage() measures the
+        // distance from startPos, so shift startPos back along the new heading
+        // by the distance already flown before the portal.
+        double flownBefore = this.startPos != null ? this.startPos.distanceTo(crossing) : 0.0;
+        double speed = newVelocity.length();
+        Vec3 newStartPos = destination;
+        if (speed > 1.0e-8 && flownBefore > 0.0) {
+            newStartPos = destination.subtract(newVelocity.scale(flownBefore / speed));
+        }
+
         boolean sameDimension = portal.getDestDim().equals(bullet.level().dimension());
         if (sameDimension) {
             if (FixConfig.debugLogging()) {
                 IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [tacz] teleporting bullet in place to {} (crossing {}), velocity {} -> {}",
                         destination, crossing, bullet.getDeltaMovement(), newVelocity);
             }
+            this.startPos = newStartPos;
             bullet.setDeltaMovement(newVelocity);
             original.call(bullet, destination.x, destination.y, destination.z);
         } else {
@@ -129,18 +153,19 @@ public abstract class EntityKineticBulletMixin {
                 IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [tacz] teleporting bullet to {} in {} (crossing {}), velocity {} -> {}",
                         destination, portal.getDestDim().location(), crossing, bullet.getDeltaMovement(), newVelocity);
             }
-            ipvelocityfix$recreateInDimension(bullet, portal, destination, newVelocity);
+            ipvelocityfix$recreateInDimension(bullet, portal, destination, newVelocity, newStartPos);
         }
     }
 
     /**
      * Cross-dimension: IP recreates entities with {@code EntityType.create} +
-     * {@code restoreFrom}, which drops every TACZ-specific field (damage, pierce,
-     * speed, life, ammo/gun ids...). Rebuild the bullet from TACZ's own spawn
-     * data instead, which carries all of them.
+     * {@code restoreFrom}, which drops every TACZ-specific field, and TACZ's
+     * spawn data misses {@code startPos}/{@code damageAmount} too. Rebuild
+     * from spawn data, then copy every declared TACZ field from the old
+     * bullet so the fresh one is indistinguishable from it.
      */
     @Unique
-    private static void ipvelocityfix$recreateInDimension(EntityKineticBullet bullet, Portal portal, Vec3 destination, Vec3 newVelocity) {
+    private static void ipvelocityfix$recreateInDimension(EntityKineticBullet bullet, Portal portal, Vec3 destination, Vec3 newVelocity, Vec3 newStartPos) {
         Level destWorld = portal.getDestWorld();
         if (!(destWorld instanceof ServerLevel destLevel)) {
             bullet.setDeltaMovement(newVelocity);
@@ -156,12 +181,49 @@ public abstract class EntityKineticBulletMixin {
                 destination.x, destination.y, destination.z,
                 destLevel);
         fresh.readSpawnData(buffer);
+        ipvelocityfix$copyTaczFields(bullet, fresh);
+        ipvelocityfix$setStartPos(fresh, newStartPos);
         fresh.setDeltaMovement(newVelocity);
         fresh.setOwner(bullet.getOwner());
         fresh.setPos(destination.x, destination.y, destination.z);
+        // Orientation for the spawn packet; tick() recomputes it from the
+        // velocity every frame anyway, using TACZ's own formula.
+        fresh.setYRot((float) Math.toDegrees(Math.atan2(newVelocity.x, newVelocity.z)));
+        fresh.setXRot((float) Math.toDegrees(Math.atan2(newVelocity.y, newVelocity.horizontalDistance())));
 
         destLevel.addFreshEntity(fresh);
         bullet.discard();
+    }
+
+    /**
+     * Copies every instance field declared by {@code EntityKineticBullet}
+     * itself (superclass {@code Entity} fields are deliberately untouched).
+     * Reflection keeps this working if TACZ adds fields in an update.
+     */
+    @Unique
+    private static void ipvelocityfix$copyTaczFields(EntityKineticBullet from, EntityKineticBullet to) {
+        for (Field field : EntityKineticBullet.class.getDeclaredFields()) {
+            if (Modifier.isStatic(field.getModifiers()) || field.isSynthetic()) {
+                continue;
+            }
+            try {
+                field.setAccessible(true);
+                field.set(to, field.get(from));
+            } catch (ReflectiveOperationException e) {
+                IPVELOCITYFIX_LOGGER.warn("[ip_velocity_fix] [tacz] could not copy field {} to recreated bullet", field.getName(), e);
+            }
+        }
+    }
+
+    @Unique
+    private static void ipvelocityfix$setStartPos(EntityKineticBullet bullet, Vec3 pos) {
+        try {
+            Field field = EntityKineticBullet.class.getDeclaredField("startPos");
+            field.setAccessible(true);
+            field.set(bullet, pos);
+        } catch (ReflectiveOperationException e) {
+            IPVELOCITYFIX_LOGGER.warn("[ip_velocity_fix] [tacz] could not set startPos on recreated bullet", e);
+        }
     }
 
     @Unique
