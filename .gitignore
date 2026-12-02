@@ -1,0 +1,21 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# IDE
+.idea/
+*.iml
+.vscode/
+.eclipse/
+*.launch
+run/
+runs/
+
+# Third-party mod jars used as a compile-only dependency.
+# Not redistributed: drop your own ip_aeronautics jar here to build.
+libs/
+
+# OS
+.DS_Store
+Thumbs.db
