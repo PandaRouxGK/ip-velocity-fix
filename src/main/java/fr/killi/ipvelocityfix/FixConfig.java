@@ -30,16 +30,12 @@ public final class FixConfig {
     public static final ModConfigSpec.BooleanValue TACZ_REFRESH_GUN_STATE;
     /** TACZ: keep a reload/bolt in progress alive across the gun-state refresh above. */
     public static final ModConfigSpec.BooleanValue TACZ_KEEP_RELOAD;
-    /** Stop Immersive Portals from pushing mobs that chase the player through the portal. */
-    public static final ModConfigSpec.BooleanValue NO_MOB_CHASE_THROUGH_PORTAL;
-    /** Deny line of sight when the sight line goes through a portal (mob detection, endermen eye contact). */
-    public static final ModConfigSpec.BooleanValue NO_LINE_OF_SIGHT_THROUGH_PORTAL;
-    /** Stop block attacks (mining) and item use through portals. */
-    public static final ModConfigSpec.BooleanValue NO_BLOCK_INTERACTION_THROUGH_PORTAL;
-    /** Stop container blocks (chests, barrels, ...) from being opened through portals. */
-    public static final ModConfigSpec.BooleanValue NO_CONTAINER_ACCESS_THROUGH_PORTAL;
-    /** Do not render particles of the world seen through a portal. */
-    public static final ModConfigSpec.BooleanValue NO_PARTICLES_THROUGH_PORTAL;
+    /** Allow line of sight through a portal between two dimensions, so mobs (and endermen) can see a player on the other side. */
+    public static final ModConfigSpec.BooleanValue LINE_OF_SIGHT_THROUGH_PORTAL;
+    /** Allow mob targeting (range check) through a portal between two dimensions. */
+    public static final ModConfigSpec.BooleanValue MOB_TARGET_THROUGH_PORTAL;
+    /** Allow the player to attack / interact with entities seen through a portal. */
+    public static final ModConfigSpec.BooleanValue ENTITY_ATTACK_THROUGH_PORTAL;
     /** Verbose per-crossing logs (also enabled by -Dipvelocityfix.debug=true). */
     public static final ModConfigSpec.BooleanValue DEBUG_LOGGING;
 
@@ -75,21 +71,15 @@ public final class FixConfig {
         BUILDER.pop();
 
         BUILDER.push("crossPortal");
-        NO_MOB_CHASE_THROUGH_PORTAL = BUILDER
-                .comment("Immersive Portals makes the mobs that were chasing a player walk into the portal and keeps them targeting the player on the other side. Disabling this leaves those mobs behind.")
-                .define("noMobChase", true);
-        NO_LINE_OF_SIGHT_THROUGH_PORTAL = BUILDER
-                .comment("Deny Entity.hasLineOfSight when the sight line goes through a portal, so mobs cannot detect a player and endermen cannot lock eyes through one (both use that check).")
-                .define("noLineOfSight", true);
-        NO_BLOCK_INTERACTION_THROUGH_PORTAL = BUILDER
-                .comment("Stop attacking (mining) blocks and using items on blocks that are seen through a portal. Immersive Portals normally switches the client to the other world for that click.")
-                .define("noBlockInteraction", true);
-        NO_CONTAINER_ACCESS_THROUGH_PORTAL = BUILDER
-                .comment("Stop chests, barrels and other containers from being opened through a portal, even when block interaction through portals is allowed again. Only containers are affected; mining and placing keep working.")
-                .define("noContainerAccess", true);
-        NO_PARTICLES_THROUGH_PORTAL = BUILDER
-                .comment("Do not render the particles of the world seen through a portal (client side). The world itself keeps rendering; only particles are hidden.")
-                .define("noParticles", true);
+        LINE_OF_SIGHT_THROUGH_PORTAL = BUILDER
+                .comment("Allow line of sight through a portal between two dimensions: a mob (or enderman) on one side can see a player on the other side when the sight line goes through the portal and is clear there. Vanilla returns false across dimensions, so without this mobs never acquire a target seen through a portal.")
+                .define("lineOfSight", true);
+        MOB_TARGET_THROUGH_PORTAL = BUILDER
+                .comment("Allow mob targeting through a portal between two dimensions: the follow-range check uses the portal-transformed distance, and a mob that targets a player in another dimension walks to the portal to cross to them.")
+                .define("mobTarget", true);
+        ENTITY_ATTACK_THROUGH_PORTAL = BUILDER
+                .comment("Allow the player to attack and interact with entities seen through a portal: the client picks entities in the world behind the portal, and the server resolves the interact packet in that world when the portal brings the player within reach.")
+                .define("entityAttack", true);
         BUILDER.pop();
 
         BUILDER.push("debug");

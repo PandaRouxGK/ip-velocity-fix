@@ -45,11 +45,14 @@ import net.neoforged.neoforge.common.NeoForge;
  *       {@code Entity#changeDimension}, so TACZ never sees the dimension
  *       change and the player's gun stops firing after a crossing. See
  *       {@link TaczPlayerTeleportRefresh}.</li>
- *   <li>Cross-portal behaviour ({@code crossPortal.*}): block interaction and
- *       container access through a portal ({@code BlockManipulationServerMixin}
- *       and {@code client/BlockManipulationClientMixin}), mobs chased through a
- *       portal, line of sight through a portal, and particles rendered through a
- *       portal.</li>
+ *   <li>Cross-portal behaviour ({@code crossPortal.*}): Immersive Portals
+ *       already handles block interaction, container access and particles
+ *       through a portal natively; this mod adds what IP does not do:
+ *       line of sight and mob targeting through a cross-dimension portal
+ *       ({@code EntityLineOfSightMixin}, {@code TargetingConditionsMixin},
+ *       {@code MobCrossPortalMixin}) and player attacks / interactions on
+ *       entities seen through a portal ({@code client/GameRendererEntityPickMixin}
+ *       and {@code ServerInteractThroughPortalMixin}).</li>
  * </ul>
  */
 @Mod(IPVelocityFix.MODID)

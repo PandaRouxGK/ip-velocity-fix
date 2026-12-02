@@ -5,8 +5,9 @@
   "mixins": [
     "PortalCollisionHandlerMixin",
     "AbstractArrowMixin",
-    "ServerTeleportationManagerMixin",
-    "BlockManipulationServerMixin",
-    "EntityLineOfSightMixin"
+    "EntityLineOfSightMixin",
+    "TargetingConditionsMixin",
+    "MobCrossPortalMixin",
+    "ServerInteractThroughPortalMixin"
   ]
 }
