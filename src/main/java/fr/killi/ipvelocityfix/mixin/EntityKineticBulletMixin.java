@@ -1,0 +1,178 @@
+package fr.killi.ipvelocityfix.mixin;
+
+import java.util.List;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
+import org.spongepowered.asm.mixin.injection.At;
+
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.tacz.guns.entity.EntityKineticBullet;
+import com.tacz.guns.util.block.BlockRayTrace;
+
+import fr.killi.ipvelocityfix.FixConfig;
+import fr.killi.ipvelocityfix.PortalCrossing;
+import io.netty.buffer.Unpooled;
+import net.minecraft.core.BlockPos;
+import net.minecraft.network.RegistryFriendlyByteBuf;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ClipContext;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
+import qouteall.imm_ptl.core.portal.Portal;
+
+/**
+ * TACZ bullets ({@code EntityKineticBullet}) through Immersive Portals.
+ *
+ * <p>TACZ does not use vanilla projectile movement at all:
+ * <ul>
+ *   <li>{@code onBulletTick} (server side) raycasts {@code pos -> pos + velocity}
+ *       with its own {@link BlockRayTrace#rayTraceBlocks} and resolves the hit,
+ *       which discards the bullet when a block sits behind the portal;</li>
+ *   <li>{@code tick} then teleports the bullet blindly with
+ *       {@code setPos(pos + velocity)}, a step of ~12 blocks at rifle speed
+ *       (bullet data {@code speed / 20}), so the bullet jumps straight through
+ *       the portal plane without IP ever getting a chance to handle it.</li>
+ * </ul>
+ *
+ * <p>Immersive Portals' own {@code startTeleportingRegularEntity} cannot help
+ * here: it silently refuses entities that moved more than ~4.5 blocks in a
+ * tick ({@code lastTickPos.distanceToSqr(pos) > 20}), which every TACZ bullet
+ * does. So this patch performs the teleport itself with IP's public helpers:
+ * {@code transformPoint} for the position and {@code transformLocalVec} for the
+ * velocity, keeping the full bullet speed instead of IP's 15 blocks/tick cap.
+ *
+ * <p>Two wraps:
+ * <ol>
+ *   <li>{@code onBulletTick}: a block hit behind a crossed portal is turned
+ *       into a miss, so the bullet is not consumed by the wall behind the
+ *       portal (and no impact effects/ignite happen there).</li>
+ *   <li>{@code tick}: the blind {@code setPos} is replaced by a teleport to
+ *       the transformed crossing point, with the velocity rotated into the
+ *       destination frame.</li>
+ * </ol>
+ *
+ * <p>Same-dimension portals move the bullet in place (all TACZ data kept).
+ * Cross-dimension portals need a new entity: the bullet is rebuilt from
+ * TACZ's own spawn data so its damage, pierce, speed and life survive.
+ */
+@Mixin(EntityKineticBullet.class)
+public abstract class EntityKineticBulletMixin {
+    @Unique
+    private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
+
+    @WrapOperation(method = "onBulletTick", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/util/block/BlockRayTrace;rayTraceBlocks(Lnet/minecraft/world/level/Level;Lnet/minecraft/world/level/ClipContext;)Lnet/minecraft/world/phys/BlockHitResult;"))
+    private static BlockHitResult ipvelocityfix$ignoreBlockBehindPortal(Level level, ClipContext context, Operation<BlockHitResult> original) {
+        BlockHitResult hit = original.call(level, context);
+        if (!FixConfig.TACZ_IGNORE_BLOCK_HIT.get() || hit.getType() == HitResult.Type.MISS) {
+            return hit;
+        }
+
+        Vec3 from = context.getFrom();
+        Vec3 to = context.getTo();
+        Portal portal = ipvelocityfix$findCrossedPortal(level, from, to);
+        if (portal != null && PortalCrossing.crossesPortalBeforeHit(portal, from, to, hit.getLocation())) {
+            if (FixConfig.debugLogging()) {
+                IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [tacz] ignoring block hit at {}: segment {} -> {} crosses portal at {} first",
+                        hit.getLocation(), from, to, portal.getOriginPos());
+            }
+            return BlockHitResult.miss(to, hit.getDirection(), BlockPos.containing(to));
+        }
+        return hit;
+    }
+
+    @WrapOperation(method = "tick", at = @At(value = "INVOKE", target = "Lcom/tacz/guns/entity/EntityKineticBullet;setPos(DDD)V"))
+    private void ipvelocityfix$teleportThroughPortal(EntityKineticBullet bullet, double x, double y, double z, Operation<Void> original) {
+        if (!FixConfig.TACZ_TELEPORT_THROUGH_PORTAL.get() || bullet.level().isClientSide()) {
+            original.call(bullet, x, y, z);
+            return;
+        }
+
+        Vec3 from = bullet.position();
+        Vec3 to = new Vec3(x, y, z);
+        if (from.distanceToSqr(to) < 1.0e-8) {
+            original.call(bullet, x, y, z);
+            return;
+        }
+
+        Portal portal = ipvelocityfix$findCrossedPortal(bullet.level(), from, to);
+        if (portal == null) {
+            original.call(bullet, x, y, z);
+            return;
+        }
+
+        Vec3 crossing = PortalCrossing.crossingPoint(portal, from, to);
+        if (crossing == null) {
+            original.call(bullet, x, y, z);
+            return;
+        }
+
+        Vec3 destination = portal.transformPoint(crossing);
+        Vec3 newVelocity = portal.transformLocalVec(bullet.getDeltaMovement());
+
+        boolean sameDimension = portal.getDestDim().equals(bullet.level().dimension());
+        if (sameDimension) {
+            if (FixConfig.debugLogging()) {
+                IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [tacz] teleporting bullet in place to {} (crossing {}), velocity {} -> {}",
+                        destination, crossing, bullet.getDeltaMovement(), newVelocity);
+            }
+            bullet.setDeltaMovement(newVelocity);
+            original.call(bullet, destination.x, destination.y, destination.z);
+        } else {
+            if (FixConfig.debugLogging()) {
+                IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [tacz] teleporting bullet to {} in {} (crossing {}), velocity {} -> {}",
+                        destination, portal.getDestDim().location(), crossing, bullet.getDeltaMovement(), newVelocity);
+            }
+            ipvelocityfix$recreateInDimension(bullet, portal, destination, newVelocity);
+        }
+    }
+
+    /**
+     * Cross-dimension: IP recreates entities with {@code EntityType.create} +
+     * {@code restoreFrom}, which drops every TACZ-specific field (damage, pierce,
+     * speed, life, ammo/gun ids...). Rebuild the bullet from TACZ's own spawn
+     * data instead, which carries all of them.
+     */
+    @Unique
+    private static void ipvelocityfix$recreateInDimension(EntityKineticBullet bullet, Portal portal, Vec3 destination, Vec3 newVelocity) {
+        Level destWorld = portal.getDestWorld();
+        if (!(destWorld instanceof ServerLevel destLevel)) {
+            bullet.setDeltaMovement(newVelocity);
+            bullet.setPos(destination.x, destination.y, destination.z);
+            return;
+        }
+
+        RegistryFriendlyByteBuf buffer = new RegistryFriendlyByteBuf(Unpooled.buffer(), destLevel.registryAccess());
+        bullet.writeSpawnData(buffer);
+
+        EntityKineticBullet fresh = new EntityKineticBullet(
+                EntityKineticBullet.TYPE,
+                destination.x, destination.y, destination.z,
+                destLevel);
+        fresh.readSpawnData(buffer);
+        fresh.setDeltaMovement(newVelocity);
+        fresh.setOwner(bullet.getOwner());
+        fresh.setPos(destination.x, destination.y, destination.z);
+
+        destLevel.addFreshEntity(fresh);
+        bullet.discard();
+    }
+
+    @Unique
+    private static Portal ipvelocityfix$findCrossedPortal(Level level, Vec3 from, Vec3 to) {
+        AABB segmentBox = new AABB(from, to).inflate(1.0);
+        List<Portal> portals = level.getEntitiesOfClass(Portal.class, segmentBox);
+        for (Portal portal : portals) {
+            if (portal.isTeleportable() && PortalCrossing.crossingPoint(portal, from, to) != null) {
+                return portal;
+            }
+        }
+        return null;
+    }
+}

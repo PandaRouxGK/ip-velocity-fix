@@ -22,6 +22,10 @@ public final class FixConfig {
     public static final ModConfigSpec.BooleanValue TRIGGER_PORTAL_TELEPORT;
     /** Patch B3: stop the projectile just before the portal plane instead of ending its step behind it. */
     public static final ModConfigSpec.BooleanValue STOP_BEFORE_PORTAL_PLANE;
+    /** TACZ: ignore TACZ bullet block hits that land behind a crossed portal plane. */
+    public static final ModConfigSpec.BooleanValue TACZ_IGNORE_BLOCK_HIT;
+    /** TACZ: teleport TACZ bullets through portals ourselves (IP refuses them: too fast for its distance guard). */
+    public static final ModConfigSpec.BooleanValue TACZ_TELEPORT_THROUGH_PORTAL;
     /** Verbose per-crossing logs (also enabled by -Dipvelocityfix.debug=true). */
     public static final ModConfigSpec.BooleanValue DEBUG_LOGGING;
 
@@ -39,6 +43,15 @@ public final class FixConfig {
         STOP_BEFORE_PORTAL_PLANE = BUILDER
                 .comment("Patch B3 (arrows/tridents): truncate the projectile's final setPos of the tick to just before the portal plane, so it does not end its step inside the block behind the portal.")
                 .define("stopBeforePortalPlane", true);
+        BUILDER.pop();
+
+        BUILDER.push("tacz");
+        TACZ_IGNORE_BLOCK_HIT = BUILDER
+                .comment("TACZ bullets: ignore EntityKineticBullet's block raycast hit when the bullet segment crosses a portal before reaching the block behind it. Requires TACZ.")
+                .define("ignoreBlockHitBehindPortal", true);
+        TACZ_TELEPORT_THROUGH_PORTAL = BUILDER
+                .comment("TACZ bullets: teleport bullets through portals from this mod. Immersive Portals refuses them because a TACZ bullet moves ~12 blocks per tick, above IP's 4.5 blocks per tick teleport limit. Velocity is rotated by the portal without IP's 15 blocks/tick cap.")
+                .define("teleportThroughPortal", true);
         BUILDER.pop();
 
         BUILDER.push("debug");

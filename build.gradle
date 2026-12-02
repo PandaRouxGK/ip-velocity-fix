@@ -3,7 +3,7 @@ plugins {
     id 'net.neoforged.moddev' version '2.0.149'
 }
 
-version = '1.1.0'
+version = '1.2.0'
 group = 'fr.killi.ipvelocityfix'
 
 base {
@@ -29,6 +29,8 @@ dependencies {
     // Immersive Portals Revamped: we mixin into its classes, so we need it on
     // the compile classpath only. At runtime the mod itself provides the classes.
     compileOnly files('libs/ip_aeronautics-2.10.3.jar')
+    // Optional TACZ integration (bullet patch). Runtime class only if TACZ is installed.
+    compileOnly files('libs/tacz-neoforge-1.21.1-1.2.0-hotfix.jar')
 }
 
 neoForge {

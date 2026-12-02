@@ -18,6 +18,8 @@ All fixes are independent and toggleable in `config/ip_velocity_fix-common.toml`
 | `fixes.ignoreBlockHitBehindPortal` | `true` | `AbstractArrow.tick` raycast (arrows, tridents) | Turns a `Level.clip` block hit into a miss when the segment crosses a portal before reaching the block behind it. |
 | `fixes.triggerPortalTeleport` | `true` | Server teleport | Starts Immersive Portals' own teleport (`ServerTeleportationManager.startTeleportingRegularEntity`) as soon as a projectile crosses a portal, instead of waiting for IP's portal-tick eye-segment check, which can miss its one-tick window for fast projectiles. |
 | `fixes.stopBeforePortalPlane` | `true` | `AbstractArrow.tick` final `setPos` | Truncates the projectile's end-of-tick position to just before the portal plane, so it does not end its step inside the block behind the portal while the teleport task runs. |
+| `tacz.ignoreBlockHitBehindPortal` | `true` | TACZ bullets | Turns `EntityKineticBullet`'s own block raycast hit into a miss when the bullet segment crosses a portal first, so the wall behind the portal does not consume the bullet. |
+| `tacz.teleportThroughPortal` | `true` | TACZ bullets | Teleports TACZ bullets through portals from this mod. Immersive Portals refuses them: a TACZ bullet moves ~12 blocks/tick (rifle) to ~29 (sniper), far above IP's ~4.5 blocks/tick entity teleport limit. |
 | `debug.debugLogging` | `false` | — | Logs every portal crossing handled by the mod. Also enabled by `-Dipvelocityfix.debug=true`. |
 
 Turning a toggle off makes that patch a no-op for its path, which is the quickest way to isolate which
@@ -28,6 +30,7 @@ part of the patch is responsible for a remaining issue.
 - Minecraft 1.21.1, NeoForge 21.1.x (developed against 21.1.268)
 - [Immersive Portals Revamped](https://github.com/Alex-Guha/immersive-portals-revamped) `ip_aeronautics` **2.10.3 or newer**
 - Java 21
+- Optional: [TACZ](https://github.com/MUKSC/TACZ) `1.2.0` or newer, for the bullet patch only. Without it the mod loads fine and the `[tacz]` toggles do nothing.
 
 Client and server: **both** sides need the mod (the mixins touch server-side teleportation).
 
@@ -61,6 +64,20 @@ Arrows never go through `Entity.move`: `AbstractArrow.tick` raycasts `pos -> pos
 
 The patch runs in three layers on that path: ignore the bogus block hit, stop just before the plane,
 and start IP's teleport directly rather than relying on its one-tick eye-segment window.
+
+### TACZ bullets
+
+`EntityKineticBullet` does not use vanilla projectile movement at all. `onBulletTick` runs its own
+block raycast (which hits the wall behind the portal and discards the bullet), then `tick` moves the
+bullet with a blind `setPos(pos + velocity)` — a ~12 block jump for a rifle, straight past the portal.
+
+Immersive Portals cannot take over here: `startTeleportingRegularEntity` silently drops entities that
+moved more than ~4.5 blocks in a tick (`lastTickPos.distanceToSqr(pos) > 20`), which is every TACZ
+bullet. So this mod performs the teleport itself using IP's public helpers: `transformPoint` for the
+position and `transformLocalVec` for the velocity (no IP 15 blocks/tick cap, so sniper rounds keep
+their speed). Same-dimension portals move the bullet in place; cross-dimension portals rebuild it
+from TACZ's own spawn data so damage, pierce, speed and life survive — IP's own cross-dimension
+recreation would reset every TACZ-specific field.
 
 ## Credits
 

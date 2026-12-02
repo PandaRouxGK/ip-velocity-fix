@@ -1,0 +1,8 @@
+{
+  "required": false,
+  "package": "fr.killi.ipvelocityfix.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": [
+    "EntityKineticBulletMixin"
+  ]
+}
