@@ -131,9 +131,12 @@ public abstract class MobCrossPortalMixin {
                 ipvelocityfix$crossPortalTarget = candidate;
                 if (FixConfig.debugLogging()) {
                     IPVELOCITYFIX_LOGGER.info(
-                            "[ip_velocity_fix] [crossPortal] {} acquired {} through portal to {}",
+                            "[ip_velocity_fix] [crossPortal] {} acquired {} through portal to {} "
+                                    + "from ({}, {}, {}) in {}",
                             self.getName().getString(), candidate.getGameProfile().getName(),
-                            portal.getDestDim().location());
+                            portal.getDestDim().location(),
+                            String.format("%.1f", self.getX()), String.format("%.1f", self.getY()),
+                            String.format("%.1f", self.getZ()), self.level().dimension().location());
                 }
                 return;
             }
@@ -149,6 +152,12 @@ public abstract class MobCrossPortalMixin {
         if (self.isRemoved()) {
             // Immersive Portals recreated us on the other side: the new copy
             // drives itself from now on.
+            Portal crossed = ipvelocityfix$crossPortal;
+            if (FixConfig.debugLogging() && crossed != null) {
+                IPVELOCITYFIX_LOGGER.info(
+                        "[ip_velocity_fix] [crossPortal] {} crossed through portal to {}",
+                        self.getName().getString(), crossed.getDestDim().location());
+            }
             ipvelocityfix$crossPortal = null;
             ipvelocityfix$crossPortalTarget = null;
             return;
@@ -179,21 +188,27 @@ public abstract class MobCrossPortalMixin {
             return;
         }
 
-        Vec3 waypoint = portal.getOriginPos();
+        // Walk at feet level, in the middle of the portal: navigating to the
+        // portal origin (its centre, often well above the ground) declares the
+        // path done several blocks short of the plane, and the mob stands
+        // there instead of reaching it.
+        Vec3 origin = portal.getOriginPos();
+        Vec3 waypoint = new Vec3(origin.x, self.getY(), origin.z);
         double distance = portal.getDistanceToNearestPointInPortal(self.position());
-        if (distance < 2.5) {
+        if (distance < 4.0) {
             // Aim past the plane: Immersive Portals teleports the mob once it
             // walks through, and stopping in front of it would leave it there.
             Vec3 normal = portal.getNormal();
-            Vec3 approach = self.position().subtract(waypoint).dot(normal) >= 0.0 ? normal : normal.scale(-1.0);
-            waypoint = waypoint.subtract(approach.scale(1.2));
+            Vec3 approach = self.position().subtract(origin).dot(normal) >= 0.0 ? normal : normal.scale(-1.0);
+            waypoint = waypoint.subtract(approach.scale(1.5));
         }
         // Immersive Portals only teleports an entity whose eye segment crossed
         // the portal shape during its last move. A mob that reaches the plane
         // and stops (navigation done) never crosses it, so it stands at the
         // portal forever. Once it is on the plane, start IP's own teleport
         // directly instead of waiting for a crossing that will not happen.
-        if (distance < 1.0 && self.tickCount - ipvelocityfix$lastForcedTeleportTick > 30
+        if ((distance < 1.0 || (self.getNavigation().isDone() && distance < 4.0))
+                && self.tickCount - ipvelocityfix$lastForcedTeleportTick > 30
                 && self.level() instanceof ServerLevel serverLevel && serverLevel.getServer() != null) {
             ipvelocityfix$lastForcedTeleportTick = self.tickCount;
             ServerTeleportationManager.of(serverLevel.getServer())
@@ -207,9 +222,12 @@ public abstract class MobCrossPortalMixin {
         self.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
         if (FixConfig.debugLogging() && self.tickCount % 20 == 0) {
             IPVELOCITYFIX_LOGGER.info(
-                    "[ip_velocity_fix] [crossPortal] {} walking to portal: {} blocks away, navDone={}",
+                    "[ip_velocity_fix] [crossPortal] {} walking to portal: {} blocks away, navDone={}, "
+                            + "in {} at ({}, {}, {})",
                     self.getName().getString(), String.format("%.2f", distance),
-                    self.getNavigation().isDone());
+                    self.getNavigation().isDone(), self.level().dimension().location(),
+                    String.format("%.1f", self.getX()), String.format("%.1f", self.getY()),
+                    String.format("%.1f", self.getZ()));
         }
     }
 }
