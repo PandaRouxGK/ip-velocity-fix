@@ -1,10 +1,13 @@
 package fr.killi.ipvelocityfix.mixin;
 
+import java.util.Comparator;
 import java.util.Optional;
 
+import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -13,30 +16,43 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 import fr.killi.ipvelocityfix.FixConfig;
 import fr.killi.ipvelocityfix.PortalSight;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Difficulty;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
-import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.phys.Vec3;
 import qouteall.imm_ptl.core.IPMcHelper;
 import qouteall.imm_ptl.core.portal.Portal;
 
 /**
- * Mobs that target a player in another dimension through a portal.
+ * Mobs that attack a player on the other side of a cross-dimension portal.
  *
- * <p>Once line of sight and range allow a cross-portal target (see
- * {@link EntityLineOfSightMixin} and {@link TargetingConditionsMixin}), the
- * mob still has to reach the player: its pathfinding works in its own
- * dimension, where the player's raw coordinates mean nothing. Periodically,
- * a mob whose target lives in another level is sent to the portal linking
- * them; Immersive Portals' own entity teleport then carries it to the
- * player's side, where normal same-level AI takes over.
+ * <p>Line of sight and range alone are not enough: {@code NearestAttackableTargetGoal}
+ * searches a box around the mob in the mob's own level, so a player in another
+ * level is never even a candidate, and the melee goal compares raw
+ * coordinates. This does the acquisition itself for hostile mobs: every ten
+ * ticks, a monster without a same-level target looks for a player on the other
+ * side of a nearby portal, within follow range measured through that portal and
+ * in clear sight through it, and takes it as target.
  *
- * <p>Melee range is likewise measured through the portal, so a mob standing
- * at the portal exit can hit a player standing at the portal entrance.
+ * <p>The mob is then walked to that portal every tick, after its own AI ran, so
+ * the melee goal cannot steer it toward meaningless raw coordinates. Immersive
+ * Portals teleports it once it reaches the portal, and normal same-level AI
+ * takes over on the other side.
  */
 @Mixin(Mob.class)
 public abstract class MobCrossPortalMixin {
     private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
+    private static final int SEARCH_INTERVAL = 10;
+
+    @Unique
+    private int ipvelocityfix$nextCrossPortalSearch;
+
+    @Unique
+    @Nullable
+    private Portal ipvelocityfix$crossPortal;
 
     @Inject(method = "isWithinMeleeAttackRange", at = @At("HEAD"), cancellable = true)
     private void ipvelocityfix$meleeRangeThroughPortal(LivingEntity target, CallbackInfoReturnable<Boolean> cir) {
@@ -47,51 +63,101 @@ public abstract class MobCrossPortalMixin {
         if (self.level() == target.level()) {
             return;
         }
-        double dist = PortalSight.distanceThroughPortal(self.level(), self.position(),
+        double distance = PortalSight.distanceThroughPortal(self.level(), self.position(),
                 target.level(), target.position());
-        // Melee reach is ~2 blocks (attack box vs hitbox); allow a little slack.
-        if (dist < 2.5) {
+        if (distance < 2.5) {
             cir.setReturnValue(true);
         }
     }
 
-    // Mob#serverAiStep is final and runs for every mob on the server; the
-    // per-mob customServerAiStep it calls is overridden without super in
-    // several mobs, which would skip the hook.
     @Inject(method = "serverAiStep", at = @At("HEAD"))
-    private void ipvelocityfix$walkToPortalForCrossPortalTarget(CallbackInfo ci) {
+    private void ipvelocityfix$acquireCrossPortalTarget(CallbackInfo ci) {
         if (!FixConfig.MOB_TARGET_THROUGH_PORTAL.get()) {
             return;
         }
         final Mob self = (Mob) (Object) this;
-        if (!(self.level() instanceof ServerLevel)) {
+        if (!(self.level() instanceof ServerLevel server)) {
             return;
         }
-        // Runs every tick; throttle the portal search.
-        if (self.tickCount % 20 != 0) {
+        if (self.tickCount < ipvelocityfix$nextCrossPortalSearch) {
             return;
         }
+        ipvelocityfix$nextCrossPortalSearch = self.tickCount + SEARCH_INTERVAL;
+
+        if (!(self instanceof Monster)) {
+            return;
+        }
+        if (server.getDifficulty() == Difficulty.PEACEFUL) {
+            return;
+        }
+        LivingEntity current = self.getTarget();
+        if (current != null && current.isAlive() && current.level() == self.level()) {
+            // Normal same-level combat: leave it alone.
+            ipvelocityfix$crossPortal = null;
+            return;
+        }
+
+        double followRange = Math.min(self.getAttributeValue(Attributes.FOLLOW_RANGE), 32.0);
+        for (Portal portal : IPMcHelper.getNearbyPortals(self, 32).toList()) {
+            if (!portal.isInteractable()) {
+                continue;
+            }
+            ServerLevel destination = server.getServer().getLevel(portal.getDestDim());
+            if (destination == null) {
+                continue;
+            }
+            for (ServerPlayer candidate : destination.players()) {
+                if (candidate.isSpectator() || candidate.isCreative() || !self.canAttack(candidate)) {
+                    continue;
+                }
+                if (portal.transformPoint(self.position()).distanceTo(candidate.position()) > followRange) {
+                    continue;
+                }
+                if (!PortalSight.hasLineOfSightThroughPortal(self.level(), self.getEyePosition(),
+                        candidate.level(), candidate.getEyePosition())) {
+                    continue;
+                }
+                self.setTarget(candidate);
+                ipvelocityfix$crossPortal = portal;
+                if (FixConfig.debugLogging()) {
+                    IPVELOCITYFIX_LOGGER.info(
+                            "[ip_velocity_fix] [crossPortal] {} acquired {} through portal to {}",
+                            self.getName().getString(), candidate.getGameProfile().getName(),
+                            portal.getDestDim().location());
+                }
+                return;
+            }
+        }
+    }
+
+    @Inject(method = "serverAiStep", at = @At("RETURN"))
+    private void ipvelocityfix$walkToPortal(CallbackInfo ci) {
+        if (!FixConfig.MOB_TARGET_THROUGH_PORTAL.get()) {
+            return;
+        }
+        final Mob self = (Mob) (Object) this;
         LivingEntity target = self.getTarget();
-        if (target == null || !(target instanceof Player) || target.level() == self.level()) {
+        if (target == null || !target.isAlive() || target.level() == self.level()) {
+            // Crossed over (or lost it): let the normal AI drive.
+            ipvelocityfix$crossPortal = null;
             return;
         }
-        Optional<Portal> portal = IPMcHelper.getNearbyPortals(self, 64)
-                .filter(p -> p.getDestDim() == target.level().dimension() && p.isInteractable())
-                .min(java.util.Comparator.comparingDouble(p -> p.getDistanceToNearestPointInPortal(self.position())));
-        if (portal.isEmpty()) {
+        Portal portal = ipvelocityfix$crossPortal;
+        if (portal == null || portal.getDestDim() != target.level().dimension()) {
+            portal = IPMcHelper.getNearbyPortals(self, 32)
+                    .filter(p -> p.isInteractable() && p.getDestDim() == target.level().dimension())
+                    .min(Comparator.comparingDouble(p -> p.getDistanceToNearestPointInPortal(self.position())))
+                    .orElse(null);
+            ipvelocityfix$crossPortal = portal;
+        }
+        if (portal == null) {
             return;
         }
-        Vec3 portalPos = portal.get().getOriginPos();
-        if (self.position().distanceTo(portalPos) < 1.5) {
-            // Already at the portal: stepping through it teleports the mob.
+        if (portal.getDistanceToNearestPointInPortal(self.position()) < 1.0) {
+            // At the portal: Immersive Portals teleports the mob from here.
             return;
         }
-        if (FixConfig.debugLogging()) {
-            IPVELOCITYFIX_LOGGER.info(
-                    "[ip_velocity_fix] [crossPortal] {} walks to portal to reach {} in {}",
-                    self.getName().getString(), target.getName().getString(),
-                    target.level().dimension().location());
-        }
+        Vec3 portalPos = portal.getOriginPos();
         self.getNavigation().moveTo(portalPos.x, portalPos.y, portalPos.z, 1.0);
     }
 }
