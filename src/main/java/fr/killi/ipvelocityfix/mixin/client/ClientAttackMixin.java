@@ -31,6 +31,12 @@ import net.minecraft.world.entity.Entity;
  * <p>Only the packet is sent, no client-side prediction: the target lives in
  * another level, so a predicted hit would apply its damage and knockback a
  * second time, on stale coordinates.
+ *
+ * <p>Holding a button behaves exactly like vanilla: a held left click does not
+ * attack again (vanilla only attacks on the click), and a held right click
+ * re-uses only after the vanilla {@code rightClickDelay} of 4 ticks, which this
+ * handler sets itself because cancelling {@code startUseItem} would otherwise
+ * bypass it and spam the packet every tick.
  */
 @Mixin(Minecraft.class)
 public abstract class ClientAttackMixin {
@@ -40,14 +46,24 @@ public abstract class ClientAttackMixin {
     protected int missTime;
 
     @Shadow
+    protected int rightClickDelay;
+
+    @Shadow
     public LocalPlayer player;
 
     @Inject(method = "startAttack", at = @At("HEAD"), cancellable = true)
     private void ipvelocityfix$attackThroughPortal(CallbackInfoReturnable<Boolean> cir) {
+        Entity target = CrossPortalEntityTarget.get();
+        if (FixConfig.debugLogging()) {
+            IPVELOCITYFIX_LOGGER.info(
+                    "[ip_velocity_fix] [crossPortal] startAttack: target={} missTime={} handsBusy={}",
+                    target == null ? "null" : target.getName().getString(), missTime,
+                    player != null && player.isHandsBusy());
+        }
         if (missTime > 0 || !FixConfig.ENTITY_ATTACK_THROUGH_PORTAL.get()) {
             return;
         }
-        Entity target = crossPortalTarget();
+        target = crossPortalTarget();
         if (target == null || player.isHandsBusy()) {
             return;
         }
@@ -57,13 +73,23 @@ public abstract class ClientAttackMixin {
 
     @Inject(method = "startUseItem", at = @At("HEAD"), cancellable = true)
     private void ipvelocityfix$useOnEntityThroughPortal(CallbackInfo ci) {
+        Entity target = CrossPortalEntityTarget.get();
+        if (FixConfig.debugLogging()) {
+            IPVELOCITYFIX_LOGGER.info(
+                    "[ip_velocity_fix] [crossPortal] startUseItem: target={} handsBusy={}",
+                    target == null ? "null" : target.getName().getString(),
+                    player != null && player.isHandsBusy());
+        }
         if (!FixConfig.ENTITY_ATTACK_THROUGH_PORTAL.get()) {
             return;
         }
-        Entity target = crossPortalTarget();
+        target = crossPortalTarget();
         if (target == null || player.isHandsBusy()) {
             return;
         }
+        // Vanilla startUseItem sets rightClickDelay = 4 before anything else. A
+        // held right click must not chain one interaction per tick.
+        rightClickDelay = 4;
         player.connection.send(ServerboundInteractPacket.createInteractionPacket(
                 target, player.isShiftKeyDown(), InteractionHand.MAIN_HAND));
         player.swing(InteractionHand.MAIN_HAND);
@@ -79,16 +105,12 @@ public abstract class ClientAttackMixin {
         if (!FixConfig.ENTITY_ATTACK_THROUGH_PORTAL.get()) {
             return;
         }
-        Entity target = crossPortalTarget();
-        if (target == null) {
-            return;
-        }
         // Vanilla would mine the block behind the entity for the whole hold.
-        if (leftClick && missTime == 0 && player.getAttackStrengthScale(0.5F) >= 0.9F
-                && !player.isHandsBusy()) {
-            attack(target);
+        // Like vanilla against a same-level entity, holding attacks nothing:
+        // only the click itself attacks.
+        if (crossPortalTarget() != null) {
+            ci.cancel();
         }
-        ci.cancel();
     }
 
     private void attack(Entity target) {

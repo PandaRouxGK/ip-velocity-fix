@@ -24,6 +24,7 @@ import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.phys.Vec3;
 import qouteall.imm_ptl.core.IPMcHelper;
 import qouteall.imm_ptl.core.portal.Portal;
+import qouteall.imm_ptl.core.teleportation.ServerTeleportationManager;
 
 /**
  * Mobs that attack a player on the other side of a cross-dimension portal.
@@ -57,6 +58,9 @@ public abstract class MobCrossPortalMixin {
     @Unique
     @Nullable
     private LivingEntity ipvelocityfix$crossPortalTarget;
+
+    @Unique
+    private int ipvelocityfix$lastForcedTeleportTick = -100;
 
     @Inject(method = "isWithinMeleeAttackRange", at = @At("HEAD"), cancellable = true)
     private void ipvelocityfix$meleeRangeThroughPortal(LivingEntity target, CallbackInfoReturnable<Boolean> cir) {
@@ -142,6 +146,13 @@ public abstract class MobCrossPortalMixin {
             return;
         }
         final Mob self = (Mob) (Object) this;
+        if (self.isRemoved()) {
+            // Immersive Portals recreated us on the other side: the new copy
+            // drives itself from now on.
+            ipvelocityfix$crossPortal = null;
+            ipvelocityfix$crossPortalTarget = null;
+            return;
+        }
         LivingEntity target = ipvelocityfix$crossPortalTarget;
         if (target == null || !target.isAlive() || target.level() == self.level()) {
             // Crossed over (or lost it): let the normal AI drive.
@@ -176,6 +187,22 @@ public abstract class MobCrossPortalMixin {
             Vec3 normal = portal.getNormal();
             Vec3 approach = self.position().subtract(waypoint).dot(normal) >= 0.0 ? normal : normal.scale(-1.0);
             waypoint = waypoint.subtract(approach.scale(1.2));
+        }
+        // Immersive Portals only teleports an entity whose eye segment crossed
+        // the portal shape during its last move. A mob that reaches the plane
+        // and stops (navigation done) never crosses it, so it stands at the
+        // portal forever. Once it is on the plane, start IP's own teleport
+        // directly instead of waiting for a crossing that will not happen.
+        if (distance < 1.0 && self.tickCount - ipvelocityfix$lastForcedTeleportTick > 30
+                && self.level() instanceof ServerLevel serverLevel && serverLevel.getServer() != null) {
+            ipvelocityfix$lastForcedTeleportTick = self.tickCount;
+            ServerTeleportationManager.of(serverLevel.getServer())
+                    .startTeleportingRegularEntity(portal, self);
+            if (FixConfig.debugLogging()) {
+                IPVELOCITYFIX_LOGGER.info(
+                        "[ip_velocity_fix] [crossPortal] {} forcing teleport through portal to {}",
+                        self.getName().getString(), portal.getDestDim().location());
+            }
         }
         self.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
         if (FixConfig.debugLogging() && self.tickCount % 20 == 0) {
