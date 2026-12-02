@@ -86,18 +86,47 @@ public final class PortalSight {
                 }
                 continue;
             }
-            BlockHitResult hit = toLevel.clip(new ClipContext(transformedFrom, to,
+            // The transformed eye can land inside the destination portal frame
+            // or the terrain right behind the plane (the viewer stands below
+            // the portal level, for instance). Then the exact segment fails
+            // even though the target is plainly visible through the opening.
+            // Retry from points nudged toward the target and from the portal
+            // centre on the destination side; a wall near the target still
+            // blocks every variant.
+            BlockHitResult blockedHit = null;
+            Vec3 direction = to.subtract(transformedFrom);
+            double length = direction.length();
+            Vec3 unit = length > 1.0E-4 ? direction.scale(1.0 / length) : Vec3.ZERO;
+            for (double nudge : new double[] {0.0, 0.5, 1.0, 2.0}) {
+                if (nudge > length) {
+                    break;
+                }
+                Vec3 start = transformedFrom.add(unit.scale(nudge));
+                BlockHitResult hit = toLevel.clip(new ClipContext(start, to,
+                        ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
+                if (hit.getType() == HitResult.Type.MISS) {
+                    if (diag != null) {
+                        diag.append(String.format("CLEAR (from %s)", fmt(start)));
+                        IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] {}", diag);
+                    }
+                    return Optional.of(portal);
+                }
+                blockedHit = hit;
+            }
+            Vec3 centre = portal.transformPoint(portal.getOriginPos());
+            BlockHitResult centreHit = toLevel.clip(new ClipContext(centre, to,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
-            if (hit.getType() == HitResult.Type.MISS) {
+            if (centreHit.getType() == HitResult.Type.MISS) {
                 if (diag != null) {
-                    diag.append("CLEAR");
+                    diag.append(String.format("CLEAR (from portal centre %s)", fmt(centre)));
                     IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] {}", diag);
                 }
                 return Optional.of(portal);
             }
             if (diag != null) {
-                diag.append(String.format("portal@%s blocked on destination: hit %s at %s; ",
-                        fmt(portal.getOriginPos()), hit.getType(), fmt(hit.getLocation())));
+                diag.append(String.format("portal@%s blocked on destination: hit %s at %s (centre hit %s at %s); ",
+                        fmt(portal.getOriginPos()), blockedHit.getType(), fmt(blockedHit.getLocation()),
+                        centreHit.getType(), fmt(centreHit.getLocation())));
             }
         }
         if (diag != null) {
