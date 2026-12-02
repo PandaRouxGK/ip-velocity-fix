@@ -16,27 +16,33 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.phys.Vec3;
-import qouteall.imm_ptl.core.IPGlobal;
-import qouteall.imm_ptl.core.IPMcHelper;
+import qouteall.imm_ptl.core.portal.Portal;
 
 /**
  * Attack / interact with an entity seen through a portal.
  *
  * <p>Vanilla {@code ServerGamePacketListenerImpl.handleInteract} resolves the
  * entity id in the player's own level only, so an entity behind a
- * cross-dimension portal is never found. When the id resolves to an entity in
- * another level that a portal brings within entity-interaction reach, this
- * performs the action there: {@code player.attack} for attacks,
- * {@code interact} / {@code interactAt} for uses.
+ * cross-dimension portal is never found. When the id resolves to a player's
+ * reach through a portal to another level, this performs the action there:
+ * {@code player.attack} for attacks, {@code interact} / {@code interactAt} for
+ * uses.
+ *
+ * <p>Both the reach check and the knockback need positions projected through
+ * the portal. Vanilla computes the knockback direction from raw world
+ * coordinates ({@code LivingEntity.hurt}), which across dimensions is a
+ * meaningless vector and throws the mob sideways; it is replaced with the
+ * direction measured through the portal.
  *
  * <p>Entity ids are per-level, so a same-id entity may exist in the player's
- * level. Vanilla keeps priority for it while it is in normal reach; the
- * cross-portal entity is only used when the local one is out of reach.
+ * level. Vanilla keeps priority for it while it is in normal reach.
  */
 @Mixin(ServerGamePacketListenerImpl.class)
 public abstract class ServerInteractThroughPortalMixin {
     private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
+    private static final double PORTAL_SEARCH_RADIUS = 64.0;
 
     @Shadow
     public ServerPlayer player;
@@ -54,6 +60,8 @@ public abstract class ServerInteractThroughPortalMixin {
         }
 
         Entity found = null;
+        Portal usedPortal = null;
+        Vec3 foundSelfPos = null;
         double bestDistance = Double.MAX_VALUE;
         for (ServerLevel level : player.server.getAllLevels()) {
             if (level == playerLevel) {
@@ -63,14 +71,26 @@ public abstract class ServerInteractThroughPortalMixin {
             if (candidate == null) {
                 continue;
             }
-            double distance = PortalSight.distanceThroughPortal(playerLevel, player.position(),
-                    candidate.level(), candidate.position());
+            Portal portal = PortalSight
+                    .findPortalTo(playerLevel, player.position(), candidate.level(), PORTAL_SEARCH_RADIUS)
+                    .orElse(null);
+            if (portal == null) {
+                continue;
+            }
+            Vec3 selfPos = portal.transformPoint(player.position());
+            double distance = selfPos.distanceTo(candidate.position());
             if (distance < bestDistance) {
                 bestDistance = distance;
                 found = candidate;
+                usedPortal = portal;
+                foundSelfPos = selfPos;
             }
         }
         if (found == null) {
+            if (FixConfig.debugLogging()) {
+                IPVELOCITYFIX_LOGGER.info(
+                        "[ip_velocity_fix] [crossPortal] dropped interact: no linked entity for the packet id");
+            }
             return;
         }
         if (bestDistance > reach) {
@@ -82,17 +102,9 @@ public abstract class ServerInteractThroughPortalMixin {
             }
             return;
         }
+
         final Entity target = found;
-        boolean linked = IPMcHelper.getNearbyPortals(player, IPGlobal.maxNormalPortalRadius)
-                .anyMatch(portal -> portal.getDestDim() == target.level().dimension());
-        if (!linked) {
-            if (FixConfig.debugLogging()) {
-                IPVELOCITYFIX_LOGGER.info(
-                        "[ip_velocity_fix] [crossPortal] dropped interact on {}: no portal to {}",
-                        target.getName().getString(), target.level().dimension().location());
-            }
-            return;
-        }
+        final Vec3 selfPos = foundSelfPos;
         player.resetLastActionTime();
         player.setShiftKeyDown(packet.isUsingSecondaryAction());
         if (!target.level().getWorldBorder().isWithinBounds(target.blockPosition())) {
@@ -118,9 +130,30 @@ public abstract class ServerInteractThroughPortalMixin {
 
             @Override
             public void onAttack() {
-                player.attack(target);
+                if (!(target instanceof LivingEntity living)) {
+                    player.attack(target);
+                    return;
+                }
+                Vec3 velocityBefore = living.getDeltaMovement();
+                player.attack(living);
+                ipvelocityfix$correctKnockback(living, velocityBefore, selfPos);
             }
         });
         ci.cancel();
+    }
+
+    /**
+     * Replaces the knockback {@code LivingEntity.hurt} derived from raw
+     * coordinates with the same push along the direction the player faces
+     * through the portal.
+     */
+    private static void ipvelocityfix$correctKnockback(LivingEntity target, Vec3 velocityBefore, Vec3 selfPos) {
+        Vec3 away = new Vec3(target.getX() - selfPos.x, 0.0, target.getZ() - selfPos.z);
+        if (away.lengthSqr() < 1.0E-4) {
+            return;
+        }
+        target.setDeltaMovement(velocityBefore);
+        target.knockback(0.4, away.x, away.z);
+        target.hurtMarked = true;
     }
 }

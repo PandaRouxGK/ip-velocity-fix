@@ -1,7 +1,6 @@
 package fr.killi.ipvelocityfix.mixin;
 
 import java.util.Comparator;
-import java.util.Optional;
 
 import org.jetbrains.annotations.Nullable;
 import org.slf4j.Logger;
@@ -37,15 +36,16 @@ import qouteall.imm_ptl.core.portal.Portal;
  * side of a nearby portal, within follow range measured through that portal and
  * in clear sight through it, and takes it as target.
  *
- * <p>The mob is then walked to that portal every tick, after its own AI ran, so
- * the melee goal cannot steer it toward meaningless raw coordinates. Immersive
- * Portals teleports it once it reaches the portal, and normal same-level AI
- * takes over on the other side.
+ * <p>The target cannot be left to vanilla: {@code MeleeAttackGoal.stop()} clears
+ * it as soon as the goal sees a target outside its restriction, every tick.
+ * The target is therefore also kept here, re-applied after the AI ran, and the
+ * mob is walked through the portal plane, where Immersive Portals teleports it.
  */
 @Mixin(Mob.class)
 public abstract class MobCrossPortalMixin {
     private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
     private static final int SEARCH_INTERVAL = 10;
+    private static final double PORTAL_SEARCH_RADIUS = 32.0;
 
     @Unique
     private int ipvelocityfix$nextCrossPortalSearch;
@@ -53,6 +53,10 @@ public abstract class MobCrossPortalMixin {
     @Unique
     @Nullable
     private Portal ipvelocityfix$crossPortal;
+
+    @Unique
+    @Nullable
+    private LivingEntity ipvelocityfix$crossPortalTarget;
 
     @Inject(method = "isWithinMeleeAttackRange", at = @At("HEAD"), cancellable = true)
     private void ipvelocityfix$meleeRangeThroughPortal(LivingEntity target, CallbackInfoReturnable<Boolean> cir) {
@@ -79,6 +83,13 @@ public abstract class MobCrossPortalMixin {
         if (!(self.level() instanceof ServerLevel server)) {
             return;
         }
+        LivingEntity current = self.getTarget();
+        if (current != null && current.isAlive() && current.level() == self.level()) {
+            // Normal same-level combat: leave it alone.
+            ipvelocityfix$crossPortal = null;
+            ipvelocityfix$crossPortalTarget = null;
+            return;
+        }
         if (self.tickCount < ipvelocityfix$nextCrossPortalSearch) {
             return;
         }
@@ -90,15 +101,9 @@ public abstract class MobCrossPortalMixin {
         if (server.getDifficulty() == Difficulty.PEACEFUL) {
             return;
         }
-        LivingEntity current = self.getTarget();
-        if (current != null && current.isAlive() && current.level() == self.level()) {
-            // Normal same-level combat: leave it alone.
-            ipvelocityfix$crossPortal = null;
-            return;
-        }
 
         double followRange = Math.min(self.getAttributeValue(Attributes.FOLLOW_RANGE), 32.0);
-        for (Portal portal : IPMcHelper.getNearbyPortals(self, 32).toList()) {
+        for (Portal portal : IPMcHelper.getNearbyPortals(self, PORTAL_SEARCH_RADIUS).toList()) {
             if (!portal.isInteractable()) {
                 continue;
             }
@@ -119,6 +124,7 @@ public abstract class MobCrossPortalMixin {
                 }
                 self.setTarget(candidate);
                 ipvelocityfix$crossPortal = portal;
+                ipvelocityfix$crossPortalTarget = candidate;
                 if (FixConfig.debugLogging()) {
                     IPVELOCITYFIX_LOGGER.info(
                             "[ip_velocity_fix] [crossPortal] {} acquired {} through portal to {}",
@@ -136,15 +142,23 @@ public abstract class MobCrossPortalMixin {
             return;
         }
         final Mob self = (Mob) (Object) this;
-        LivingEntity target = self.getTarget();
+        LivingEntity target = ipvelocityfix$crossPortalTarget;
         if (target == null || !target.isAlive() || target.level() == self.level()) {
             // Crossed over (or lost it): let the normal AI drive.
             ipvelocityfix$crossPortal = null;
+            ipvelocityfix$crossPortalTarget = null;
             return;
         }
+        // The melee goal drops a target it cannot reach with raw coordinates,
+        // every tick; putting it back keeps the mob aggressive and able to
+        // attack as soon as it is on the other side.
+        if (self.getTarget() != target) {
+            self.setTarget(target);
+        }
+
         Portal portal = ipvelocityfix$crossPortal;
-        if (portal == null || portal.getDestDim() != target.level().dimension()) {
-            portal = IPMcHelper.getNearbyPortals(self, 32)
+        if (portal == null || portal.isRemoved() || portal.getDestDim() != target.level().dimension()) {
+            portal = IPMcHelper.getNearbyPortals(self, PORTAL_SEARCH_RADIUS)
                     .filter(p -> p.isInteractable() && p.getDestDim() == target.level().dimension())
                     .min(Comparator.comparingDouble(p -> p.getDistanceToNearestPointInPortal(self.position())))
                     .orElse(null);
@@ -153,11 +167,22 @@ public abstract class MobCrossPortalMixin {
         if (portal == null) {
             return;
         }
-        if (portal.getDistanceToNearestPointInPortal(self.position()) < 1.0) {
-            // At the portal: Immersive Portals teleports the mob from here.
-            return;
+
+        Vec3 waypoint = portal.getOriginPos();
+        double distance = portal.getDistanceToNearestPointInPortal(self.position());
+        if (distance < 2.5) {
+            // Aim past the plane: Immersive Portals teleports the mob once it
+            // walks through, and stopping in front of it would leave it there.
+            Vec3 normal = portal.getNormal();
+            Vec3 approach = self.position().subtract(waypoint).dot(normal) >= 0.0 ? normal : normal.scale(-1.0);
+            waypoint = waypoint.subtract(approach.scale(1.2));
         }
-        Vec3 portalPos = portal.getOriginPos();
-        self.getNavigation().moveTo(portalPos.x, portalPos.y, portalPos.z, 1.0);
+        self.getNavigation().moveTo(waypoint.x, waypoint.y, waypoint.z, 1.0);
+        if (FixConfig.debugLogging() && self.tickCount % 20 == 0) {
+            IPVELOCITYFIX_LOGGER.info(
+                    "[ip_velocity_fix] [crossPortal] {} walking to portal: {} blocks away, navDone={}",
+                    self.getName().getString(), String.format("%.2f", distance),
+                    self.getNavigation().isDone());
+        }
     }
 }

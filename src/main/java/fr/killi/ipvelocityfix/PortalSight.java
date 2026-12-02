@@ -1,5 +1,6 @@
 package fr.killi.ipvelocityfix;
 
+import java.util.Comparator;
 import java.util.Optional;
 
 import net.minecraft.world.level.ClipContext;
@@ -83,6 +84,20 @@ public final class PortalSight {
             }
         }
         return best;
+    }
+
+    /**
+     * Nearest portal in {@code fromLevel} that leads to {@code toLevel}.
+     * Its {@code transformPoint} maps positions of {@code fromLevel} into the
+     * destination level, which is what range and knockback need.
+     */
+    public static Optional<Portal> findPortalTo(Level fromLevel, Vec3 from, Level toLevel, double radius) {
+        if (fromLevel == toLevel) {
+            return Optional.empty();
+        }
+        return IPMcHelper.getNearbyPortals(fromLevel, from, radius)
+                .filter(portal -> portal.getDestDim() == toLevel.dimension())
+                .min(Comparator.comparingDouble(p -> p.getDistanceToNearestPointInPortal(from)));
     }
 
     /**
