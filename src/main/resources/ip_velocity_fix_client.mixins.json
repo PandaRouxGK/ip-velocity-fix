@@ -5,6 +5,7 @@
   "client": [
     "GameRendererEntityPickMixin",
     "ClientAttackMixin",
-    "PortalPassEntityDebugMixin"
+    "PortalPassEntityDebugMixin",
+    "EntityRenderDecisionDebugMixin"
   ]
 }
