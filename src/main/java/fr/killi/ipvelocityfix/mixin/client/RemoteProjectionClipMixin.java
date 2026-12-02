@@ -7,7 +7,9 @@ import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.Redirect;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 import fr.killi.ipvelocityfix.FixConfig;
 import net.minecraft.client.Minecraft;
@@ -22,15 +24,19 @@ import qouteall.q_misc_util.my_util.Plane;
  * dimension when that entity stands in another one.
  *
  * <p>Immersive Portals draws that half as a projection at the portal's
- * destination and clips it with the destination portal's inner plane. Under
- * Veil that clip plane is not honoured the way IP expects: nothing of the
- * projection survives, so a mob straddling a portal in the other dimension
- * only shows the half drawn inside the portal view. Passing no plane leaves
- * the projection unclipped, which puts the missing half back.
+ * destination and clips it with the destination portal's inner plane. Two
+ * clips stand in the way of that projection. The one the projection sets up
+ * is dropped here. The other is worse: IP redirects the {@code renderEntity}
+ * call of {@code LevelRenderer.renderLevel}, and a projection goes through
+ * that same call, so {@code beforeRenderingEntity} installs the source
+ * portal's outer clip plane over the projection before it is drawn. That
+ * plane lives in the source dimension while the projection is drawn at the
+ * destination, so it cuts the whole projection away. Under Veil nothing of
+ * the projection then survives and a mob straddling a portal in the other
+ * dimension only shows the half drawn inside the portal view.
  *
  * <p>Only projections of entities whose level is not the viewer's are
- * affected; the same-dimension case, where IP's clip lands on the right
- * geometry, keeps it.
+ * affected; the same-dimension case keeps IP's clipping untouched.
  */
 @Mixin(CrossPortalEntityRenderer.class)
 public abstract class RemoteProjectionClipMixin {
@@ -40,6 +46,35 @@ public abstract class RemoteProjectionClipMixin {
     @Unique
     private static boolean ipvelocityfix$loggedUnclippedProjection;
 
+    @Unique
+    private static boolean ipvelocityfix$loggedOuterClip;
+
+    /**
+     * Immersive Portals ties the outer clip of a straddling entity to the portal it crosses, which a projection
+     * drawn in the destination dimension does not share.
+     */
+    @Inject(method = "beforeRenderingEntity", at = @At("HEAD"), cancellable = true)
+    private static void ipvelocityfix$skipOuterClippingForProjection(
+            Entity entity, PoseStack matrixStack, CallbackInfo ci) {
+        if (ipvelocityfix$isRemoteProjection(entity)) {
+            if (FixConfig.debugLogging() && !ipvelocityfix$loggedOuterClip) {
+                ipvelocityfix$loggedOuterClip = true;
+                IPVELOCITYFIX_LOGGER.info(
+                        "[ip_velocity_fix] [crossPortal] projection of {} from {} skips the outer clip of its "
+                                + "source portal",
+                        entity.getName().getString(), entity.level().dimension().location());
+            }
+            ci.cancel();
+        }
+    }
+
+    @Unique
+    private static boolean ipvelocityfix$isRemoteProjection(Entity entity) {
+        return FixConfig.REMOTE_PROJECTION_CLIP_FIX.get()
+                && CrossPortalEntityRenderer.isRenderingEntityProjection
+                && entity.level() != Minecraft.getInstance().level;
+    }
+
     @Redirect(
             method = "renderProjectedEntity",
             at = @At(
@@ -48,9 +83,7 @@ public abstract class RemoteProjectionClipMixin {
     private static void ipvelocityfix$setupProjectionClipping(
             Plane clipping, Matrix4f modelView, double adjustment,
             Entity entity, Portal collidingPortal, PoseStack matrixStack) {
-        if (clipping != null
-                && FixConfig.REMOTE_PROJECTION_CLIP_FIX.get()
-                && entity.level() != Minecraft.getInstance().level) {
+        if (clipping != null && ipvelocityfix$isRemoteProjection(entity)) {
             if (FixConfig.debugLogging() && !ipvelocityfix$loggedUnclippedProjection) {
                 ipvelocityfix$loggedUnclippedProjection = true;
                 IPVELOCITYFIX_LOGGER.info(
