@@ -22,11 +22,11 @@ All fixes are independent and toggleable in `config/ip_velocity_fix-common.toml`
 | `tacz.teleportThroughPortal` | `true` | TACZ bullets | Teleports TACZ bullets through portals from this mod. Immersive Portals refuses them: a TACZ bullet moves ~12 blocks/tick (rifle) to ~29 (sniper), far above IP's ~4.5 blocks/tick entity teleport limit. |
 | `tacz.refreshGunStateAfterTeleport` | `true` | Players with a TACZ gun | Re-runs TACZ's own gun-state refresh (`IGunOperator.initialData()`) when a player is added to a level, which is the only hook IP triggers when it teleports a player. Without it the gun fires client-side only after a crossing: animation and sound play, the server refuses the shot, and no ammo is spent. |
 | `tacz.keepReloadThroughTeleport` | `true` | TACZ players | Keeps a reload (or bolt action, or melee wind-up) alive across the gun-state refresh. `initialData()` wipes `reloadTimestamp`/`reloadStateType`, which TACZ ticks its reload from, so crossing a portal mid-reload used to cancel the reload on the server only: no ammo transferred, gun unusable until drawn again. |
-| `crossPortal.noMobChase` | `true` | `ServerTeleportationManager.notifyChasersForPlayer` | Immersive Portals makes the mobs that were chasing a player walk into the portal, teleports them and sets the player as their target again on the other side. Refusing that call leaves the chasers behind. |
+| `crossPortal.noMobChase` | `true` | `ServerTeleportationManager.notifyChasersForPlayer` | Immersive Portals walks the mobs that were chasing a player into the portal and re-targets them on the other side. This clears the target and stops the navigation instead, so the mob forgets the player — merely refusing the call is not enough, the mob keeps its target and walks into the portal on its own. |
 | `crossPortal.noLineOfSight` | `true` | `LivingEntity.hasLineOfSight` | Denies the check when IP's own portal raycast finds a portal between the two eye positions, so a mob cannot acquire a target seen through a portal and an enderman cannot lock eyes through one (`EnderMan.isLookingAtMe` ends on that check). |
-| `crossPortal.noBlockInteraction` | `true` | IP's `CrossPortalInteractionEvent` (client pick) | Refuses IP's cross-portal pick: no mining, no item use, no container through a portal. The click stays in the player's own world. |
-| `crossPortal.noContainerAccess` | `true` | IP's cross-portal pick (containers) | With block interaction through portals allowed again, still drops the cross-portal target when the block it landed on holds a `Container` block entity. |
-| `crossPortal.noParticles` | `true` | `ParticleEngine.render` (client) | Skips particle rendering during a portal pass, so the destination world's particles are no longer drawn inside the portal view. The world itself keeps rendering. |
+| `crossPortal.noBlockInteraction` | `true` | `BlockManipulationServer.doProcessPlayerAction` / `doProcessUseItemOn` (server), `BlockManipulationClient.updatePointedBlock` (client) | Refuses the two methods that replay a redirected cross-portal click (mining, breaking, placing, using an item on a block), and drops the cross-portal target on the client so no packet is redirected at all. The click stays in the player's own world. |
+| `crossPortal.noContainerAccess` | `true` | `BlockManipulationServer.doProcessUseItemOn` (containers) | With block interaction through portals allowed again, still refuses the item use when the block it landed on holds a `Container` block entity. Mining and placing keep working. |
+| `crossPortal.noParticles` | `true` | `ParticleEngine.render` (client) | The particle engine is pointed at the destination world for a portal pass (IP swaps `client.level` with it), so cancelling `render` while the engine's world is not the player's hides the particles of the portal view. The world itself keeps rendering. |
 | `debug.debugLogging` | `false` | — | Logs every portal crossing handled by the mod. Also enabled by `-Dipvelocityfix.debug=true`. |
 
 Turning a toggle off makes that patch a no-op for its path, which is the quickest way to isolate which
@@ -112,20 +112,29 @@ harmless when a portal was just a picture now reaches across one. Each of these 
 - **Mobs chasing through portals.** `ServerTeleportationManager.notifyChasersForPlayer` is IP's own
   "make the mobs chase the player through portal" hook: mobs that had the player as target are walked
   into the portal, teleported, and given the player as target again on the other side. Cancelling the
-  call leaves them where they were.
+  call alone does not help — the mob keeps its target, keeps pathing toward the player's last position
+  (the portal) and ends up crossing on its own, still hunting. The hook clears the target and stops the
+  navigation, so the chase ends where it is.
 - **Sight through a portal.** `LivingEntity.hasLineOfSight` only rejects pairs from different levels
   and clips the raw segment; a portal opening is a hole in that clip. Every `TargetGoal` asks that
   check, and so does `EnderMan.isLookingAtMe` (after its view-vector cone test). Refusing the check
   when IP's portal raycast finds a portal between the two eye positions makes a portal opaque to mob
   perception without touching anything that does not look through one.
 - **Block attacks and containers through a portal.** The client raycasts the world behind the portal
-  (`BlockManipulationClient.updatePointedBlock`), switches the client to that world, and the click is
-  replayed there after a reach check — that is how a chest behind a portal opens. That pick posts
-  IP's `CrossPortalInteractionEvent` first; refusing it removes every cross-portal target. Container
-  blocks can also be excluded on their own (`noContainerAccess`) while mining and placing keep working.
-- **Particles through a portal.** A portal pass renders the destination world a second time, and the
-  particle engine switches world with it. Cancelling `ParticleEngine.render` for the duration of a
-  portal pass hides those particles; particles of the player's own world are drawn in the main pass.
+  (`BlockManipulationClient.updatePointedBlock`) and records the hit in `remotePointedDim` /
+  `remoteHitResult`; `isPointingToPortal()` then makes the client redirect the break and use packets to
+  `BlockManipulationServer.RemoteCallables`, which replay them in the destination world through
+  `doProcessPlayerAction` (mining, and breaking/placing on the far half of a straddling ship) and
+  `doProcessUseItemOn` (opening a chest, using a lever, placing a block). Those two methods are reached
+  only from that redirected path, so refusing them stops the action without touching normal play, and
+  the client drops the target as well so nothing is redirected to begin with. Container blocks can be
+  excluded on their own (`noContainerAccess`) while mining and placing keep working.
+- **Particles through a portal.** A portal pass renders the destination world a second time, and IP
+  points the single particle engine at that world with `IEParticleManager.ip_setWorld` — swapping
+  `client.level` at the same time and restoring both afterwards. Comparing the engine's world with
+  `client.level` therefore never sees the portal view; the player entity keeps its own level
+  throughout, so an engine pointed elsewhere is the portal view. Cancelling `render` there hides those
+  particles while the player's own particles keep rendering in the main pass.
 
 Player attacks on *entities* seen through a portal are not part of this list: IP's cross-portal pick
 is block-only (it drops `crosshairPickEntity`), so the client never targets an entity behind a portal.

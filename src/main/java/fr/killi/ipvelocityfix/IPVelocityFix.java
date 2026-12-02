@@ -46,9 +46,10 @@ import net.neoforged.neoforge.common.NeoForge;
  *       change and the player's gun stops firing after a crossing. See
  *       {@link TaczPlayerTeleportRefresh}.</li>
  *   <li>Cross-portal behaviour ({@code crossPortal.*}): block interaction and
- *       container access through a portal ({@link CrossPortalInteractionFix} and
- *       the client mixins), mobs chased through a portal, line of sight through
- *       a portal, and particles rendered through a portal.</li>
+ *       container access through a portal ({@code BlockManipulationServerMixin}
+ *       and {@code client/BlockManipulationClientMixin}), mobs chased through a
+ *       portal, line of sight through a portal, and particles rendered through a
+ *       portal.</li>
  * </ul>
  */
 @Mod(IPVelocityFix.MODID)
@@ -57,7 +58,6 @@ public class IPVelocityFix {
 
     public IPVelocityFix(IEventBus modEventBus, ModContainer modContainer) {
         modContainer.registerConfig(ModConfig.Type.COMMON, FixConfig.SPEC, "ip_velocity_fix-common.toml");
-        NeoForge.EVENT_BUS.register(new CrossPortalInteractionFix());
         // TACZ is optional: only touch its classes (TaczPlayerTeleportRefresh
         // references them) when it is installed.
         if (ModList.get().isLoaded("tacz")) {

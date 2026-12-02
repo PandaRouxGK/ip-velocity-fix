@@ -6,6 +6,7 @@
     "PortalCollisionHandlerMixin",
     "AbstractArrowMixin",
     "ServerTeleportationManagerMixin",
+    "BlockManipulationServerMixin",
     "EntityLineOfSightMixin"
   ]
 }
