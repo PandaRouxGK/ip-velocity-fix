@@ -146,14 +146,20 @@ public abstract class ServerInteractThroughPortalMixin {
      * Replaces the knockback {@code LivingEntity.hurt} derived from raw
      * coordinates with the same push along the direction the player faces
      * through the portal.
+     *
+     * <p>{@code knockback(strength, x, z)} subtracts {@code (x, z)} from the
+     * velocity, so — like {@code hurt} with {@code source - self} — the
+     * arguments are the direction from the target toward the attacker:
+     * {@code selfPos - target}. Passing the inverse pushed the mob toward the
+     * player instead of away.
      */
     private static void ipvelocityfix$correctKnockback(LivingEntity target, Vec3 velocityBefore, Vec3 selfPos) {
-        Vec3 away = new Vec3(target.getX() - selfPos.x, 0.0, target.getZ() - selfPos.z);
-        if (away.lengthSqr() < 1.0E-4) {
+        Vec3 towardAttacker = new Vec3(selfPos.x - target.getX(), 0.0, selfPos.z - target.getZ());
+        if (towardAttacker.lengthSqr() < 1.0E-4) {
             return;
         }
         target.setDeltaMovement(velocityBefore);
-        target.knockback(0.4, away.x, away.z);
+        target.knockback(0.4, towardAttacker.x, towardAttacker.z);
         target.hurtMarked = true;
     }
 }
