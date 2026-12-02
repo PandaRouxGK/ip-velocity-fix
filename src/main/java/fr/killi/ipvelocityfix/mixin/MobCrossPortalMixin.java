@@ -107,28 +107,59 @@ public abstract class MobCrossPortalMixin {
         }
 
         double followRange = Math.min(self.getAttributeValue(Attributes.FOLLOW_RANGE), 32.0);
+        StringBuilder searchLog = FixConfig.debugLogging()
+                ? new StringBuilder(String.format("search: %s at (%.1f, %.1f, %.1f) in %s, followRange=%.1f, ",
+                        self.getName().getString(), self.getX(), self.getY(), self.getZ(),
+                        self.level().dimension().location(), followRange))
+                : null;
+        int portalCount = 0;
         for (Portal portal : IPMcHelper.getNearbyPortals(self, PORTAL_SEARCH_RADIUS).toList()) {
+            portalCount++;
             if (!portal.isInteractable()) {
+                if (searchLog != null) {
+                    searchLog.append("portal not interactable; ");
+                }
                 continue;
             }
             ServerLevel destination = server.getServer().getLevel(portal.getDestDim());
             if (destination == null) {
+                if (searchLog != null) {
+                    searchLog.append("no destination level; ");
+                }
                 continue;
             }
             for (ServerPlayer candidate : destination.players()) {
                 if (candidate.isSpectator() || candidate.isCreative() || !self.canAttack(candidate)) {
+                    if (searchLog != null) {
+                        searchLog.append(String.format("player %s rejected (spectator=%s creative=%s canAttack=%s); ",
+                                candidate.getGameProfile().getName(), candidate.isSpectator(),
+                                candidate.isCreative(), self.canAttack(candidate)));
+                    }
                     continue;
                 }
-                if (portal.transformPoint(self.position()).distanceTo(candidate.position()) > followRange) {
+                double projectedDistance = portal.transformPoint(self.position())
+                        .distanceTo(candidate.position());
+                if (projectedDistance > followRange) {
+                    if (searchLog != null) {
+                        searchLog.append(String.format("player %s too far through portal (%.1f); ",
+                                candidate.getGameProfile().getName(), projectedDistance));
+                    }
                     continue;
                 }
                 if (!PortalSight.hasLineOfSightThroughPortal(self.level(), self.getEyePosition(),
                         candidate.level(), candidate.getEyePosition())) {
+                    if (searchLog != null) {
+                        searchLog.append(String.format("player %s no line of sight through portal; ",
+                                candidate.getGameProfile().getName()));
+                    }
                     continue;
                 }
                 self.setTarget(candidate);
                 ipvelocityfix$crossPortal = portal;
                 ipvelocityfix$crossPortalTarget = candidate;
+                if (searchLog != null) {
+                    searchLog.append("ACQUIRED");
+                }
                 if (FixConfig.debugLogging()) {
                     IPVELOCITYFIX_LOGGER.info(
                             "[ip_velocity_fix] [crossPortal] {} acquired {} through portal to {} "
@@ -140,6 +171,10 @@ public abstract class MobCrossPortalMixin {
                 }
                 return;
             }
+        }
+        if (searchLog != null) {
+            IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] {} (portals={})",
+                    searchLog, portalCount);
         }
     }
 

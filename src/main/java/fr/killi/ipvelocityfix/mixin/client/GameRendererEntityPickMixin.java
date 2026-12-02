@@ -6,6 +6,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
@@ -51,6 +52,9 @@ public abstract class GameRendererEntityPickMixin {
     @Shadow
     private Minecraft minecraft;
 
+    @Unique
+    private static long ipvelocityfix$lastClearLog;
+
     @Inject(method = "pick(F)V", at = @At("RETURN"))
     private void ipvelocityfix$pickEntityThroughPortal(float partialTick, CallbackInfo ci) {
         if (!FixConfig.ENTITY_ATTACK_THROUGH_PORTAL.get()) {
@@ -62,6 +66,7 @@ public abstract class GameRendererEntityPickMixin {
             return;
         }
         if (!BlockManipulationClient.isPointingToPortal()) {
+            ipvelocityfix$logClear("not pointing to a portal");
             CrossPortalEntityTarget.clear();
             return;
         }
@@ -74,12 +79,14 @@ public abstract class GameRendererEntityPickMixin {
                 PortalUtils.raytracePortalFromEntityView(minecraft.player, partialTick, reach, true,
                         portal -> portal.isInteractableBy(minecraft.player));
         if (portalHit.isEmpty()) {
+            ipvelocityfix$logClear("no portal hit on the view ray");
             CrossPortalEntityTarget.clear();
             return;
         }
         Portal portal = portalHit.get().getFirst();
         ClientLevel remoteWorld = ClientWorldLoader.getWorld(portal.getDestDim());
         if (remoteWorld == null) {
+            ipvelocityfix$logClear("remote world not loaded");
             CrossPortalEntityTarget.clear();
             return;
         }
@@ -101,6 +108,7 @@ public abstract class GameRendererEntityPickMixin {
                         && !entity.isSpectator() && entity.isAlive(),
                 0.3f);
         if (entityHit == null) {
+            ipvelocityfix$logClear("no entity on the transformed ray");
             CrossPortalEntityTarget.clear();
             return;
         }
@@ -112,5 +120,17 @@ public abstract class GameRendererEntityPickMixin {
                     "[ip_velocity_fix] [crossPortal] picked {} through portal in {}",
                     picked.getName().getString(), portal.getDestDim().location());
         }
+    }
+
+    private static void ipvelocityfix$logClear(String reason) {
+        if (!FixConfig.debugLogging()) {
+            return;
+        }
+        long now = System.currentTimeMillis();
+        if (now - ipvelocityfix$lastClearLog < 1000) {
+            return;
+        }
+        ipvelocityfix$lastClearLog = now;
+        IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] pick cleared: {}", reason);
     }
 }
