@@ -3,6 +3,9 @@ package fr.killi.ipvelocityfix;
 import java.util.Comparator;
 import java.util.Optional;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import net.minecraft.world.level.Level;
@@ -18,6 +21,9 @@ import qouteall.imm_ptl.core.portal.Portal;
  * the destination side.
  */
 public final class PortalSight {
+    private static final Logger IPVELOCITYFIX_LOGGER = LoggerFactory.getLogger("ip_velocity_fix");
+    private static long lastSightLog;
+
     /** Vanilla {@code LivingEntity.hasLineOfSight} range limit. */
     private static final double MAX_SIGHT_DISTANCE = 128.0;
 
@@ -35,18 +41,37 @@ public final class PortalSight {
 
     /**
      * Finds a portal in {@code fromLevel} leading to {@code toLevel} through
-     * which {@code from} can see {@code to}.
+     * which {@code from} can see {@code to}. With debug logging, reports once
+     * a second why each candidate portal was rejected.
      */
     public static Optional<Portal> findConnectingPortal(Level fromLevel, Vec3 from, Level toLevel, Vec3 to) {
         if (fromLevel == toLevel) {
             return Optional.empty();
         }
+        StringBuilder diag = FixConfig.debugLogging() && System.currentTimeMillis() - lastSightLog > 1000
+                ? new StringBuilder(String.format("sight %s %s -> %s %s: ",
+                        fromLevel.dimension().location(), fmt(from),
+                        toLevel.dimension().location(), fmt(to)))
+                : null;
+        if (diag != null) {
+            lastSightLog = System.currentTimeMillis();
+        }
         for (Portal portal : IPMcHelper.getNearbyPortals(fromLevel, from, 64).toList()) {
             if (portal.getDestDim() != toLevel.dimension() || !portal.isInteractable()) {
+                if (diag != null) {
+                    diag.append(String.format("portal@%s skipped (dest=%s interactable=%s); ",
+                            fmt(portal.getOriginPos()), portal.getDestDim().location(),
+                            portal.isInteractable()));
+                }
                 continue;
             }
             Vec3 transformedFrom = portal.transformPoint(from);
             if (transformedFrom.distanceTo(to) > MAX_SIGHT_DISTANCE) {
+                if (diag != null) {
+                    diag.append(String.format("portal@%s transformed=%s too far (%.1f); ",
+                            fmt(portal.getOriginPos()), fmt(transformedFrom),
+                            transformedFrom.distanceTo(to)));
+                }
                 continue;
             }
             // The viewer must be able to see the portal itself.
@@ -54,15 +79,35 @@ public final class PortalSight {
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
             if (toPortal.getType() != HitResult.Type.MISS
                     && toPortal.getLocation().distanceTo(portal.getOriginPos()) > 1.5) {
+                if (diag != null) {
+                    diag.append(String.format("portal@%s not visible: hit %s at %s; ",
+                            fmt(portal.getOriginPos()), toPortal.getType(),
+                            fmt(toPortal.getLocation())));
+                }
                 continue;
             }
             BlockHitResult hit = toLevel.clip(new ClipContext(transformedFrom, to,
                     ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, CollisionContext.empty()));
             if (hit.getType() == HitResult.Type.MISS) {
+                if (diag != null) {
+                    diag.append("CLEAR");
+                    IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] {}", diag);
+                }
                 return Optional.of(portal);
             }
+            if (diag != null) {
+                diag.append(String.format("portal@%s blocked on destination: hit %s at %s; ",
+                        fmt(portal.getOriginPos()), hit.getType(), fmt(hit.getLocation())));
+            }
+        }
+        if (diag != null) {
+            IPVELOCITYFIX_LOGGER.info("[ip_velocity_fix] [crossPortal] {}", diag);
         }
         return Optional.empty();
+    }
+
+    private static String fmt(Vec3 pos) {
+        return String.format("(%.1f, %.1f, %.1f)", pos.x, pos.y, pos.z);
     }
 
     /**
