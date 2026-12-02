@@ -88,6 +88,9 @@ public abstract class MobCrossPortalMixin {
         if (!(self.level() instanceof ServerLevel server)) {
             return;
         }
+        if (FixConfig.debugLogging() && self.tickCount % 20 == 0) {
+            ipvelocityfix$logTrackingState(self);
+        }
         LivingEntity current = self.getTarget();
         if (current != null && current.isAlive() && current.level() == self.level()) {
             // Normal same-level combat: leave it alone.
@@ -180,23 +183,37 @@ public abstract class MobCrossPortalMixin {
     }
 
     /**
-     * Debug: whether Immersive Portals thinks the watching player receives this
-     * mob's chunk. Entity spawn packets are only paired through
-     * {@code ImmPtlChunkTracking} watch records, so a missing record means the
-     * client never learns the mob exists, however the portal looks.
+     * Debug: whether Immersive Portals thinks players receive this mob's chunk.
+     * Entity spawn packets are only paired through {@code ImmPtlChunkTracking}
+     * watch records, so a missing record (or one not loaded to the player)
+     * means that client never learns the mob exists, however the portal looks.
+     * Logged from the AI step, so a mob that does not tick logs nothing: that
+     * alone says its chunk is not entity-ticking on the server.
      */
     @Unique
-    private static void ipvelocityfix$logEntityTracking(Mob self, ServerPlayer player) {
+    private static void ipvelocityfix$logTrackingState(Mob self) {
         var records = ImmPtlChunkTracking.getWatchRecordForChunk(
                 self.level().dimension(), self.chunkPosition().x, self.chunkPosition().z);
-        ImmPtlChunkTracking.PlayerWatchRecord record = records == null ? null : records.get(player);
+        StringBuilder detail = new StringBuilder();
+        LivingEntity target = self.getTarget();
+        if (target != null) {
+            detail.append("target=").append(target.getName().getString()).append('@')
+                    .append(target.level().dimension().location());
+        } else {
+            detail.append("target=none");
+        }
+        if (records != null) {
+            for (var entry : records.entrySet()) {
+                detail.append("; watcher ").append(entry.getKey().getGameProfile().getName())
+                        .append(" distanceToSource=").append(entry.getValue().distanceToSource)
+                        .append(" loadedToPlayer=").append(entry.getValue().isLoadedToPlayer);
+            }
+        }
         IPVELOCITYFIX_LOGGER.info(
-                "[ip_velocity_fix] [crossPortal] tracking {} chunk ({},{}) in {} for {}: {}",
+                "[ip_velocity_fix] [crossPortal] tracking {} chunk ({},{}) in {} tick={} [{}]",
                 self.getName().getString(), self.chunkPosition().x, self.chunkPosition().z,
-                self.level().dimension().location(), player.getGameProfile().getName(),
-                record == null ? "no watch record (never sent to that client)"
-                        : String.format("distanceToSource=%d loadedToPlayer=%s",
-                                record.distanceToSource, record.isLoadedToPlayer));
+                self.level().dimension().location(), self.tickCount,
+                records == null || records.isEmpty() ? detail + "; no watch record" : detail);
     }
 
     @Inject(method = "serverAiStep", at = @At("RETURN"))
@@ -231,9 +248,7 @@ public abstract class MobCrossPortalMixin {
         if (self.getTarget() != target) {
             self.setTarget(target);
         }
-        if (FixConfig.debugLogging() && self.tickCount % 20 == 0 && target instanceof ServerPlayer player) {
-            ipvelocityfix$logEntityTracking(self, player);
-        }
+
 
         Portal portal = ipvelocityfix$crossPortal;
         if (portal == null || portal.isRemoved() || portal.getDestDim() != target.level().dimension()) {
