@@ -99,6 +99,31 @@ public abstract class RemoteProjectionClipMixin {
                 minecraft.gameRenderer.getMainCamera().getPosition());
     }
 
+    /**
+     * Debug: whether the actual entity draw is reached for a remote projection, and with which camera offset.
+     */
+    @Inject(method = "renderEntity", at = @At("HEAD"))
+    private static void ipvelocityfix$logProjectionDraw(
+            Entity entity, Portal transformingPortal, PoseStack matrixStack, CallbackInfo ci) {
+        if (!FixConfig.debugLogging() || !ipvelocityfix$isRemoteEntity(entity)) {
+            return;
+        }
+        Vec3 cameraPos = Minecraft.getInstance().gameRenderer.getMainCamera().getPosition();
+        Vec3 instant = entity.xo == 0 && entity.yo == 0
+                ? entity.position()
+                : new Vec3(entity.xo, entity.yo, entity.zo).lerp(entity.position(), 1.0);
+        IPVELOCITYFIX_LOGGER.info(
+                "[ip_velocity_fix] [crossPortal] projection draw of {} from {} at ({}) to {}: "
+                        + "camera ({}), destDim={}, clipEnabled={}",
+                entity.getName().getString(),
+                entity.level().dimension().location(),
+                String.format("%.2f,%.2f,%.2f", entity.getX(), entity.getY(), entity.getZ()),
+                String.format("%.2f,%.2f,%.2f", instant.x, instant.y, instant.z),
+                String.format("%.2f,%.2f,%.2f", cameraPos.x, cameraPos.y, cameraPos.z),
+                transformingPortal.getDestDim().location(),
+                FrontClipping.isClippingEnabled);
+    }
+
     /** Debug: the geometry a remote projection is about to be drawn with. */
     @Inject(method = "renderProjectedEntity", at = @At("HEAD"))
     private static void ipvelocityfix$logRemoteProjection(

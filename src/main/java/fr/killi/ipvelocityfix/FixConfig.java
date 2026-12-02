@@ -74,14 +74,14 @@ public final class FixConfig {
 
         BUILDER.push("crossPortal");
         LINE_OF_SIGHT_THROUGH_PORTAL = BUILDER
-                .comment("Allow line of sight through a portal between two dimensions: a mob (or enderman) on one side can see a player on the other side when the sight line goes through the portal and is clear there. Vanilla returns false across dimensions, so without this mobs never acquire a target seen through a portal.")
-                .define("lineOfSight", true);
+                .comment("NOT STABLE - Disabled by default since True Immersion is re-activated. Allow line of sight through a portal between two dimensions: a mob (or enderman) on one side can see a player on the other side when the sight line goes through the portal and is clear there. Vanilla returns false across dimensions, so without this mobs never acquire a target seen through a portal.")
+                .define("lineOfSight", false);
         MOB_TARGET_THROUGH_PORTAL = BUILDER
                 .comment("Allow mob targeting through a portal between two dimensions: the follow-range check uses the portal-transformed distance, and a mob that targets a player in another dimension walks to the portal to cross to them.")
                 .define("mobTarget", true);
         ENTITY_ATTACK_THROUGH_PORTAL = BUILDER
-                .comment("Allow the player to attack and interact with entities seen through a portal: the client picks entities in the world behind the portal, and the server resolves the interact packet in that world when the portal brings the player within reach.")
-                .define("entityAttack", true);
+                .comment("NOT STABLE - Disabled by default since True Immersion is re-activated. Allow the player to attack and interact with entities seen through a portal: the client picks entities in the world behind the portal, and the server resolves the interact packet in that world when the portal brings the player within reach.")
+                .define("entityAttack", false);
         REMOTE_PROJECTION_CLIP_FIX = BUILDER
                 .comment("Draw the projection of a straddling entity that stands in another dimension without Immersive Portals' front clipping. Veil does not apply that clip plane the way IP expects, so the projection is clipped away entirely and a mob straddling a portal in a dimension other than yours only shows the half drawn inside the portal view. Disable to leave IP's clipping untouched.")
                 .define("remoteProjectionClip", true);

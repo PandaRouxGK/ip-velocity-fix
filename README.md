@@ -22,15 +22,28 @@ All fixes are independent and toggleable in `config/ip_velocity_fix-common.toml`
 | `tacz.teleportThroughPortal` | `true` | TACZ bullets | Teleports TACZ bullets through portals from this mod. Immersive Portals refuses them: a TACZ bullet moves ~12 blocks/tick (rifle) to ~29 (sniper), far above IP's ~4.5 blocks/tick entity teleport limit. |
 | `tacz.refreshGunStateAfterTeleport` | `true` | Players with a TACZ gun | Re-runs TACZ's own gun-state refresh (`IGunOperator.initialData()`) when a player is added to a level, which is the only hook IP triggers when it teleports a player. Without it the gun fires client-side only after a crossing: animation and sound play, the server refuses the shot, and no ammo is spent. |
 | `tacz.keepReloadThroughTeleport` | `true` | TACZ players | Keeps a reload (or bolt action, or melee wind-up) alive across the gun-state refresh. `initialData()` wipes `reloadTimestamp`/`reloadStateType`, which TACZ ticks its reload from, so crossing a portal mid-reload used to cancel the reload on the server only: no ammo transferred, gun unusable until drawn again. |
-| `crossPortal.lineOfSight` | `true` | `LivingEntity.hasLineOfSight` | Vanilla returns false across levels, so a mob (or an enderman, via `EnderMan.isLookingAtMe`) can never see a player on the other side of a cross-dimension portal. This allows the check when a portal links the two levels, the viewer can see the portal, and the transformed sight line is clear in the destination level. |
+| `crossPortal.lineOfSight` | `false` (**NOT STABLE**, disabled by default) | `LivingEntity.hasLineOfSight` | Vanilla returns false across levels, so a mob (or an enderman, via `EnderMan.isLookingAtMe`) can never see a player on the other side of a cross-dimension portal. This allows the check when a portal links the two levels, the viewer can see the portal, and the transformed sight line is clear in the destination level. **Disabled by default: True Immersion is re-activated and covers this natively — keep it off unless you remove True Immersion.** |
 | `crossPortal.mobTarget` | `true` | `TargetingConditions.test`, `Mob.isWithinMeleeAttackRange`, `Mob.serverAiStep` | Range and melee reach are measured with raw coordinates, so a mob and a player brought together by a portal are hundreds of blocks apart numerically. Measuring through the portal is not enough on its own: `NearestAttackableTargetGoal` searches a box around the mob in its own level, so a player in another level is never a candidate. A hostile mob therefore acquires a player seen through a nearby portal itself (follow range and sight line measured through it), and is walked to that portal after its own AI ran, where IP's entity teleport carries it across. |
-| `crossPortal.entityAttack` | `true` | `GameRenderer.pick`, `Minecraft.startAttack` / `startUseItem` / `continueAttack` (client), `ServerGamePacketListenerImpl.handleInteract` (server) | Vanilla picks entities in the player's level only (IP clears `crosshairPickEntity` through a portal), and IP then replaces `hitResult` with the block behind the portal before `startAttack`, so a click would mine that block. This raycasts the world behind the portal for entities, keeps the pick out of reach of that swap, and sends the attack / use for it; the server resolves the entity id in the other levels and performs the action there when the portal brings the player within reach. |
+| `crossPortal.entityAttack` | `false` (**NOT STABLE**, disabled by default) | `GameRenderer.pick`, `Minecraft.startAttack` / `startUseItem` / `continueAttack` (client), `ServerGamePacketListenerImpl.handleInteract` (server) | Vanilla picks entities in the player's level only (IP clears `crosshairPickEntity` through a portal), and IP then replaces `hitResult` with the block behind the portal before `startAttack`, so a click would mine that block. This raycasts the world behind the portal for entities, keeps the pick out of reach of that swap, and sends the attack / use for it; the server resolves the entity id in the other levels and performs the action there when the portal brings the player within reach. Covers both the crosshair visual pick (`GameRendererEntityPickMixin` + `CrossPortalEntityTarget`) and the actual player attack/interact through the portal. **Disabled by default: True Immersion is re-activated and covers this natively — keep it off unless you remove True Immersion.** |
 | `debug.debugLogging` | `false` | — | Logs every portal crossing handled by the mod. Also enabled by `-Dipvelocityfix.debug=true`. |
 
 Turning a toggle off makes that patch a no-op for its path, which is the quickest way to isolate which
 part of the patch is responsible for a remaining issue.
 
+
+### Compatibility with True Immersion
+
+[Immersive Portals: True Immersion](https://modrinth.com/mod/immersive-portals-true-immersion) (addon Astrologic) is a much larger addon that makes Immersive Portals behave as true world connections (portal-aware combat, AI, projectiles, particles, sounds, block interaction, fluids, and mod-compat). On my instance it is **re-activated** alongside this mod.
+
+Because the two mods overlap on perception/combat, the following toggles are **NOT STABLE and disabled by default** -- let True Immersion handle them:
+
+- `crossPortal.lineOfSight` -- **not stable**, default `false` (vision mob -> player through a portal)
+- `crossPortal.entityAttack` -- **not stable**, default `false` (visual crosshair pick + player attacks/interacts a mob seen through a portal, both are the same toggle)
+
+Only enable them again when True Immersion is removed. Everything else (projectile velocity preservation, TACZ bullets + gun state, `mobTarget` navigation, `remoteProjectionClip`) stays active.
+
 ## Requirements
+
 
 - Minecraft 1.21.1, NeoForge 21.1.x (developed against 21.1.268)
 - [Immersive Portals Revamped](https://github.com/Alex-Guha/immersive-portals-revamped) `ip_aeronautics` **2.10.3 or newer**
