@@ -26,6 +26,8 @@ public final class FixConfig {
     public static final ModConfigSpec.BooleanValue TACZ_IGNORE_BLOCK_HIT;
     /** TACZ: teleport TACZ bullets through portals ourselves (IP refuses them: too fast for its distance guard). */
     public static final ModConfigSpec.BooleanValue TACZ_TELEPORT_THROUGH_PORTAL;
+    /** TACZ: re-run TACZ's own gun-state refresh when a player is added to a level (IP's portal teleport path). */
+    public static final ModConfigSpec.BooleanValue TACZ_REFRESH_GUN_STATE;
     /** Verbose per-crossing logs (also enabled by -Dipvelocityfix.debug=true). */
     public static final ModConfigSpec.BooleanValue DEBUG_LOGGING;
 
@@ -52,6 +54,9 @@ public final class FixConfig {
         TACZ_TELEPORT_THROUGH_PORTAL = BUILDER
                 .comment("TACZ bullets: teleport bullets through portals from this mod. Immersive Portals refuses them because a TACZ bullet moves ~12 blocks per tick, above IP's 4.5 blocks per tick teleport limit. Velocity is rotated by the portal without IP's 15 blocks/tick cap.")
                 .define("teleportThroughPortal", true);
+        TACZ_REFRESH_GUN_STATE = BUILDER
+                .comment("TACZ players: re-run TACZ's own gun-state refresh when a player is added to a level, which is the only hook Immersive Portals triggers when it teleports a player through a portal. Without it the gun keeps firing client-side (animation and sound) but the server rejects every shot and spends no ammo, until the gun is drawn again by switching hotbar slots.")
+                .define("refreshGunStateAfterTeleport", true);
         BUILDER.pop();
 
         BUILDER.push("debug");

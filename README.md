@@ -20,6 +20,7 @@ All fixes are independent and toggleable in `config/ip_velocity_fix-common.toml`
 | `fixes.stopBeforePortalPlane` | `true` | `AbstractArrow.tick` final `setPos` | Truncates the projectile's end-of-tick position to just before the portal plane, so it does not end its step inside the block behind the portal while the teleport task runs. |
 | `tacz.ignoreBlockHitBehindPortal` | `true` | TACZ bullets | Turns `EntityKineticBullet`'s own block raycast hit into a miss when the bullet segment crosses a portal first, so the wall behind the portal does not consume the bullet. |
 | `tacz.teleportThroughPortal` | `true` | TACZ bullets | Teleports TACZ bullets through portals from this mod. Immersive Portals refuses them: a TACZ bullet moves ~12 blocks/tick (rifle) to ~29 (sniper), far above IP's ~4.5 blocks/tick entity teleport limit. |
+| `tacz.refreshGunStateAfterTeleport` | `true` | Players with a TACZ gun | Re-runs TACZ's own gun-state refresh (`IGunOperator.initialData()`) when a player is added to a level, which is the only hook IP triggers when it teleports a player. Without it the gun fires client-side only after a crossing: animation and sound play, the server refuses the shot, and no ammo is spent. |
 | `debug.debugLogging` | `false` | — | Logs every portal crossing handled by the mod. Also enabled by `-Dipvelocityfix.debug=true`. |
 
 Turning a toggle off makes that patch a no-op for its path, which is the quickest way to isolate which
@@ -78,6 +79,24 @@ position and `transformLocalVec` for the velocity (no IP 15 blocks/tick cap, so 
 their speed). Same-dimension portals move the bullet in place; cross-dimension portals rebuild it
 from TACZ's own spawn data so damage, pierce, speed and life survive — IP's own cross-dimension
 recreation would reset every TACZ-specific field.
+
+### TACZ gun state after a portal
+
+TACZ keeps a `ShooterDataHolder` per living entity (gun binding, reload/bolt state, script failure
+flag, cooldowns) and refreshes it when the entity changes dimension — from NeoForge's
+`EntityTravelToDimensionEvent`, and from `ServerPlayer#restoreFrom` when a player entity is rebuilt.
+
+Immersive Portals never goes through `Entity#changeDimension`: its `ServerTeleportationManager`
+removes the player from the old level and adds it to the new one itself
+(`ServerLevel#addDuringTeleport`). The travel event never fires, so the gun state is left behind and
+the server refuses every shot after the crossing — while the client, whose state is fine, keeps
+predicting the shot: fire animation and sound, no bullet, no ammo spent. Drawing the gun again by
+switching hotbar slots fixes it until the next portal.
+
+`EntityJoinLevelEvent` *is* fired by `addDuringTeleport`, so the patch runs TACZ's own
+`initialData()` there (server side, only when TACZ is installed), which restores exactly what a
+vanilla dimension change restores. This is the same bug TACZ fixes for vanilla portals in upstream
+issue #355.
 
 ## Credits
 

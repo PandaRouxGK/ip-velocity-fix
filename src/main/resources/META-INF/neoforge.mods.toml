@@ -5,7 +5,7 @@ license="MIT"
 
 [[mods]]
 modId="ip_velocity_fix"
-version="1.2.2"
+version="1.2.3"
 displayName="IP Velocity Fix"
 authors="killi"
 description="Preserves projectile/entity velocity through Immersive Portals when a block sits behind the portal. Companion patch for Immersive Portals Revamped (ip_aeronautics)."
