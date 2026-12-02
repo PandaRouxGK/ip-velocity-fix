@@ -1,6 +1,8 @@
 package fr.killi.ipvelocityfix;
 
 import com.tacz.guns.api.entity.IGunOperator;
+import com.tacz.guns.api.entity.ReloadState;
+import com.tacz.guns.entity.shooter.ShooterDataHolder;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.neoforged.bus.api.SubscribeEvent;
@@ -28,6 +30,16 @@ import net.neoforged.neoforge.event.entity.EntityJoinLevelEvent;
  * is the one hook IP does trigger. Running TACZ's own {@code initialData()}
  * there restores exactly what a vanilla dimension change restores.
  *
+ * <p>{@code initialData()} also wipes the state of the action in progress, in
+ * particular {@code reloadTimestamp} / {@code reloadStateType}. TACZ ticks its
+ * reload from those two fields, so a reload that was running during the
+ * crossing used to be cancelled on the server only: no ammo was ever
+ * transferred, the reload state synced to the client went back to
+ * {@code NOT_RELOADING}, and the gun stayed unusable until it was drawn again.
+ * The in-progress action state is therefore saved around the refresh and put
+ * back, so the reload (and a bolt action or melee wind-up) simply continues on
+ * the other side.
+ *
  * <p>Registered from {@link IPVelocityFix} only when TACZ is loaded.
  */
 public final class TaczPlayerTeleportRefresh {
@@ -42,6 +54,27 @@ public final class TaczPlayerTeleportRefresh {
         if (!FixConfig.TACZ_REFRESH_GUN_STATE.get()) {
             return;
         }
-        IGunOperator.fromLivingEntity(player).initialData();
+
+        final IGunOperator gunOperator = IGunOperator.fromLivingEntity(player);
+        final ShooterDataHolder data = gunOperator.getDataHolder();
+
+        final long reloadTimestamp = data.reloadTimestamp;
+        final ReloadState.StateType reloadStateType = data.reloadStateType;
+        final long boltTimestamp = data.boltTimestamp;
+        final boolean isBolting = data.isBolting;
+
+        gunOperator.initialData();
+
+        if (FixConfig.TACZ_KEEP_RELOAD.get()) {
+            data.reloadTimestamp = reloadTimestamp;
+            data.reloadStateType = reloadStateType;
+            data.boltTimestamp = boltTimestamp;
+            data.isBolting = isBolting;
+            if (FixConfig.debugLogging() && (reloadTimestamp != -1 || isBolting)) {
+                org.slf4j.LoggerFactory.getLogger("ip_velocity_fix").info(
+                        "[ip_velocity_fix] [tacz] refreshed gun state of {} after a portal, kept {} (bolting {})",
+                        player.getGameProfile().getName(), reloadStateType, isBolting);
+            }
+        }
     }
 }

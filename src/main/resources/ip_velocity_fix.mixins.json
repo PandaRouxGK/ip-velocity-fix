@@ -4,6 +4,8 @@
   "compatibilityLevel": "JAVA_21",
   "mixins": [
     "PortalCollisionHandlerMixin",
-    "AbstractArrowMixin"
+    "AbstractArrowMixin",
+    "ServerTeleportationManagerMixin",
+    "EntityLineOfSightMixin"
   ]
 }

@@ -5,13 +5,17 @@ license="MIT"
 
 [[mods]]
 modId="ip_velocity_fix"
-version="1.2.3"
+version="1.3.0"
 displayName="IP Velocity Fix"
 authors="killi"
 description="Preserves projectile/entity velocity through Immersive Portals when a block sits behind the portal. Companion patch for Immersive Portals Revamped (ip_aeronautics)."
 
 [[mixins]]
 config="ip_velocity_fix.mixins.json"
+
+# Client-only patches (particles seen through a portal, container access through a portal).
+[[mixins]]
+config="ip_velocity_fix_client.mixins.json"
 
 # Loaded independently so the mod still runs without TACZ installed.
 [[mixins]]

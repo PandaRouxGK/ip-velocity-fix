@@ -1,0 +1,9 @@
+{
+  "required": true,
+  "package": "fr.killi.ipvelocityfix.mixin.client",
+  "compatibilityLevel": "JAVA_21",
+  "client": [
+    "BlockManipulationClientMixin",
+    "ParticleEngineMixin"
+  ]
+}
