@@ -23,6 +23,7 @@ import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.monster.Monster;
 import net.minecraft.world.phys.Vec3;
 import qouteall.imm_ptl.core.IPMcHelper;
+import qouteall.imm_ptl.core.chunk_loading.ImmPtlChunkTracking;
 import qouteall.imm_ptl.core.portal.Portal;
 import qouteall.imm_ptl.core.teleportation.ServerTeleportationManager;
 
@@ -178,6 +179,26 @@ public abstract class MobCrossPortalMixin {
         }
     }
 
+    /**
+     * Debug: whether Immersive Portals thinks the watching player receives this
+     * mob's chunk. Entity spawn packets are only paired through
+     * {@code ImmPtlChunkTracking} watch records, so a missing record means the
+     * client never learns the mob exists, however the portal looks.
+     */
+    @Unique
+    private static void ipvelocityfix$logEntityTracking(Mob self, ServerPlayer player) {
+        var records = ImmPtlChunkTracking.getWatchRecordForChunk(
+                self.level().dimension(), self.chunkPosition().x, self.chunkPosition().z);
+        ImmPtlChunkTracking.PlayerWatchRecord record = records == null ? null : records.get(player);
+        IPVELOCITYFIX_LOGGER.info(
+                "[ip_velocity_fix] [crossPortal] tracking {} chunk ({},{}) in {} for {}: {}",
+                self.getName().getString(), self.chunkPosition().x, self.chunkPosition().z,
+                self.level().dimension().location(), player.getGameProfile().getName(),
+                record == null ? "no watch record (never sent to that client)"
+                        : String.format("distanceToSource=%d loadedToPlayer=%s",
+                                record.distanceToSource, record.isLoadedToPlayer));
+    }
+
     @Inject(method = "serverAiStep", at = @At("RETURN"))
     private void ipvelocityfix$walkToPortal(CallbackInfo ci) {
         if (!FixConfig.MOB_TARGET_THROUGH_PORTAL.get()) {
@@ -209,6 +230,9 @@ public abstract class MobCrossPortalMixin {
         // attack as soon as it is on the other side.
         if (self.getTarget() != target) {
             self.setTarget(target);
+        }
+        if (FixConfig.debugLogging() && self.tickCount % 20 == 0 && target instanceof ServerPlayer player) {
+            ipvelocityfix$logEntityTracking(self, player);
         }
 
         Portal portal = ipvelocityfix$crossPortal;
