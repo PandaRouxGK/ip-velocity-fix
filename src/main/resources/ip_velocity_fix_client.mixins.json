@@ -6,6 +6,7 @@
     "GameRendererEntityPickMixin",
     "ClientAttackMixin",
     "PortalPassEntityDebugMixin",
-    "EntityRenderDecisionDebugMixin"
+    "EntityRenderDecisionDebugMixin",
+    "CrossPortalProjectionDebugMixin"
   ]
 }
